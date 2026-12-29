@@ -140,12 +140,14 @@ function slide(leaf: Object3D, width: number, track: Track) {
   };
 }
 
-export function prepareOpenings(site: Object3D) {
+export function prepareHouse(site: Object3D) {
   const { take, carrier, nodes } = indexHouse(site);
+  const storeys = new Map<string, Object3D>();
   const moves: ((amount: number) => void)[] = [];
 
   for (const { storey, rooms, openings } of plan) {
     const root = take('storeyId', storey, site);
+    storeys.set(storey, root);
     for (const room of rooms) take('roomId', room, root);
     for (const [id, kind, spaceA, spaceB, track] of openings) {
       const opening = take('openingId', id, root);
@@ -174,7 +176,9 @@ export function prepareOpenings(site: Object3D) {
   }
   if (nodes.size) throw new Error(`Unexpected model IDs: ${[...nodes.keys()].join(', ')}`);
 
-  return (amount: number) => {
+  function poseOpenings(amount: number) {
     for (const move of moves) move(amount);
-  };
+  }
+
+  return { storeys, poseOpenings };
 }

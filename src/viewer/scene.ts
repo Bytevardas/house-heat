@@ -1,11 +1,18 @@
 import { MathUtils, PCFSoftShadowMap, Scene, sRGBEncoding, WebGLRenderer } from 'three';
-import { attachCameraControls, createCamera, type CameraState } from './camera.ts';
+import { createCameras, type CameraState } from './camera.ts';
 import { readHouse } from './house.ts';
 import { createLighting, type Lighting } from './lighting.ts';
+import { createSection } from './section.ts';
+import { createStoreyDisplay } from './storeys.ts';
 
 export type Ventilation = 'closed' | 'open';
+export type HouseView = 'exterior' | 'ground' | 'upper' | 'section';
+
+// Metres east of the plot centre. Start on the lower stair flight.
+export const sectionRange = { min: -5.75, max: 5.7, initial: -1.41 };
 
 export interface View {
+  setView: (mode: HouseView, sectionX: number) => void;
   setLighting: (lighting: Lighting) => void;
   setVentilation: (target: Ventilation) => void;
   zoom: (factor: number) => void;
@@ -20,9 +27,9 @@ export async function createView(
   onCameraChange: (camera: CameraState) => void,
   signal: AbortSignal,
 ): Promise<View | null> {
-  const options: WebGLContextAttributes = { alpha: true, antialias: true };
+  const options: WebGLContextAttributes = { alpha: true, antialias: true, stencil: true };
   const context = canvas.getContext('webgl2', options) ?? canvas.getContext('webgl', options);
-  if (!context) return null;
+  if (!context?.getContextAttributes()?.stencil) return null;
 
   const response = await fetch('/courtyard.glb', { signal });
   if (!response.ok) throw new Error(`Model request failed (${response.status})`);
@@ -39,10 +46,13 @@ export async function createView(
   renderer.shadowMap.type = PCFSoftShadowMap;
 
   const scene = new Scene();
-  scene.add(house.site);
+  const storeys = createStoreyDisplay(house.storeys);
+  const section = createSection(house.materials);
+  scene.add(house.site, section.cap, storeys.stairEdges);
   const lighting = createLighting(scene, house.glass, house.water);
-  const { camera, target, resize } = createCamera();
-  const controls = attachCameraControls(canvas, camera, target, renderCamera);
+  const cameras = createCameras(canvas, cameraChanged);
+  let mode: HouseView = 'exterior';
+  let cutX: number | null = null;
   let frame: number | null = null;
   let disposed = false;
   let resizePending = true;
@@ -55,23 +65,54 @@ export async function createView(
     if (frame === null && !disposed) frame = requestAnimationFrame(draw);
   }
 
+  function bufferFits(width: number, height: number) {
+    const ratio = renderer.getPixelRatio();
+    return (
+      canvas.width === Math.floor(width * ratio) && canvas.height === Math.floor(height * ratio)
+    );
+  }
+
   function draw(now: number) {
     frame = null;
-    // Changing the backing size clears the canvas. Do it in the same frame as the draw.
+    // Resizing clears the canvas, so defer it until this frame.
     if (resizePending) {
       const { clientWidth: width, clientHeight: height } = canvas;
       if (!width || !height) return;
-      resize(width, height);
-      renderer.setSize(width, height, false);
+      cameras.resize(width, height);
+      if (!bufferFits(width, height)) renderer.setSize(width, height, false);
       resizePending = false;
     }
     if (phase !== stop) {
       const elapsed = Math.max(0, now - startedAt) / travelDurationMs;
       phase = stop === 1 ? Math.min(1, startPhase + elapsed) : Math.max(0, startPhase - elapsed);
       house.poseOpenings(MathUtils.smoothstep(phase, 0, 1));
+      lighting.refreshShadows();
       if (phase !== stop) requestDraw();
     }
-    renderer.render(scene, camera);
+    section.beforeRender(renderer);
+    renderer.render(scene, cameras.camera);
+  }
+
+  function setView(next: HouseView, sectionX: number) {
+    if (!Number.isFinite(sectionX)) throw new RangeError('Expected a finite section position');
+    const position =
+      next === 'section' ? MathUtils.clamp(sectionX, sectionRange.min, sectionRange.max) : null;
+    if (disposed || (next === mode && position === cutX)) return;
+    if (next !== mode) {
+      mode = next;
+      const interior = mode !== 'exterior';
+      const planHeight = mode === 'ground' ? 1.8 : mode === 'upper' ? 4.93 : null;
+      renderer.localClippingEnabled = planHeight !== null;
+      storeys.update(mode);
+      section.setView(interior, planHeight);
+      lighting.setView(interior, planHeight);
+      cameras.select(mode);
+      resizePending = true;
+      onCameraChange(cameras.getState());
+    }
+    cutX = position;
+    if (cutX !== null) section.move(cameras.camera, cutX);
+    requestDraw();
   }
 
   function setVentilation(value: Ventilation) {
@@ -84,15 +125,18 @@ export async function createView(
     requestDraw();
   }
 
-  function renderCamera() {
-    onCameraChange(controls.getState());
+  function cameraChanged() {
+    if (disposed) return;
+    onCameraChange(cameras.getState());
     requestDraw();
   }
 
   const observer = new ResizeObserver(() => {
+    if (disposed || (!resizePending && bufferFits(canvas.clientWidth, canvas.clientHeight))) return;
     resizePending = true;
-    renderCamera();
+    requestDraw();
   });
+  onCameraChange(cameras.getState());
   observer.observe(canvas);
 
   function setLighting(value: Lighting) {
@@ -100,16 +144,32 @@ export async function createView(
     requestDraw();
   }
 
+  function restore() {
+    lighting.refreshShadows();
+    requestDraw();
+  }
+  canvas.addEventListener('webglcontextrestored', restore);
+
   function dispose() {
     if (disposed) return;
     disposed = true;
     if (frame !== null) cancelAnimationFrame(frame);
     observer.disconnect();
-    controls.dispose();
+    canvas.removeEventListener('webglcontextrestored', restore);
+    cameras.dispose();
+    section.dispose();
+    storeys.dispose();
     house.dispose();
     lighting.dispose();
     renderer.dispose();
   }
 
-  return { setLighting, setVentilation, zoom: controls.zoom, reset: controls.reset, dispose };
+  return {
+    setView,
+    setLighting,
+    setVentilation,
+    zoom: cameras.zoom,
+    reset: cameras.reset,
+    dispose,
+  };
 }

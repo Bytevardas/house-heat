@@ -1,6 +1,6 @@
-import { type BufferGeometry, type Material, Mesh, MeshStandardMaterial } from 'three';
+import { type BufferGeometry, DoubleSide, type Material, Mesh, MeshStandardMaterial } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { prepareOpenings } from './openings.ts';
+import { prepareHouse } from './openings.ts';
 
 export async function readHouse(bytes: ArrayBuffer) {
   const { scene: site } = await new GLTFLoader().parseAsync(bytes, '');
@@ -27,6 +27,9 @@ export async function readHouse(bytes: ArrayBuffer) {
       if (!(material instanceof MeshStandardMaterial)) {
         throw new Error(`Unsupported material: ${material.name}`);
       }
+      if (!material.transparent && material.side !== DoubleSide) {
+        throw new Error(`Section cuts require double-sided solids: ${material.name}`);
+      }
       surfaces.set(material.name, material);
     }
 
@@ -36,8 +39,14 @@ export async function readHouse(bytes: ArrayBuffer) {
       return material;
     }
 
-    const poseOpenings = prepareOpenings(site);
-    return { site, glass: surface('Glazing'), water: surface('Pool water'), poseOpenings, dispose };
+    return {
+      ...prepareHouse(site),
+      site,
+      materials,
+      glass: surface('Glazing'),
+      water: surface('Pool water'),
+      dispose,
+    };
   } catch (error) {
     dispose();
     throw error;
