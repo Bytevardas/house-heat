@@ -1,0 +1,71 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-ink: #232e2e;
+  --color-muted: #63706b;
+  --color-accent: #ed5c29;
+  --shadow-panel: 0 2px 6px #15251c08, 0 12px 40px #15251c0d;
+}
+
+@custom-variant phone {
+  @media (max-width: 40rem) and (height > 30rem) and (orientation: portrait) {
+    @slot;
+  }
+}
+
+@custom-variant short {
+  @media (max-height: 36rem) and (orientation: landscape), (max-height: 30rem) {
+    @slot;
+  }
+}
+
+@layer base {
+  button:enabled,
+  select {
+    cursor: pointer;
+  }
+  button:enabled:active {
+    scale: 0.96;
+  }
+  :focus-visible {
+    outline: 3px solid #337ac0;
+    outline-offset: 3px;
+  }
+
+  main::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(currentColor 0.8px, transparent 1px) center / 26px 26px;
+    mask-image: radial-gradient(ellipse, black, transparent 80%);
+    opacity: 0.16;
+  }
+}
+
+.timeline {
+  background: linear-gradient(
+      90deg,
+      #586989,
+      #9eabc4 18%,
+      #ffc38c 26%,
+      #ffb043 50%,
+      #ffa565 74%,
+      #a392af 82%,
+      #586989
+    )
+    center / 100% 7px no-repeat;
+
+  &:focus-visible {
+    outline-offset: -2px;
+    border-radius: 6px;
+  }
+
+  &::-webkit-slider-thumb {
+    @apply size-4.5 appearance-none rounded-full border-3 border-white bg-accent shadow-md;
+  }
+
+  &::-moz-range-thumb {
+    @apply box-border size-4.5 rounded-full border-3 border-white bg-accent shadow-md;
+  }
+}
