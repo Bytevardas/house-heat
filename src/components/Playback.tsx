@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type Dispatch, type SetStateAction } from 'react';
-import { advanceTime, formatTime } from './day.ts';
+import { advanceTime, formatTime } from '../day.ts';
 
 interface PlaybackProps {
   minute: number;

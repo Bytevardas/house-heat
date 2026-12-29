@@ -1,82 +1,10 @@
 import { useCallback, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
-import Playback from './Playback.tsx';
-import { createView, lightingAt, type CameraState, type View } from './scene.ts';
-
-function Compass({ bearing }: { bearing: number }) {
-  return (
-    <div
-      aria-hidden="true"
-      className="relative grid size-16 place-items-center rounded-full border border-current/20 phone:size-12 short:size-12"
-      style={{ transform: `rotate(${bearing}rad)` }}
-    >
-      <span className="absolute -top-2 bg-(--sky) px-1 text-xs font-semibold">N</span>
-      <svg viewBox="0 0 20 44" className="h-10 phone:h-7 short:h-7">
-        <path className="fill-accent" d="M10 0 18 22 10 19 2 22Z" />
-        <path fill="currentColor" d="M10 44 2 22 10 25 18 22Z" />
-      </svg>
-    </div>
-  );
-}
-
-interface CameraButtonProps {
-  label: string;
-  path: string;
-  onClick: () => void;
-  disabled?: boolean;
-}
-
-function CameraButton({ label, path, onClick, disabled }: CameraButtonProps) {
-  return (
-    <button
-      type="button"
-      className="grid size-11 place-items-center rounded-xl enabled:hover:bg-ink/5 disabled:opacity-35"
-      title={label}
-      aria-label={label}
-      onClick={onClick}
-      disabled={disabled}
-    >
-      <svg
-        viewBox="0 0 24 24"
-        className="size-5 fill-none stroke-current"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d={path} />
-      </svg>
-    </button>
-  );
-}
-
-function CameraControls({ view, camera }: { view: View; camera: CameraState }) {
-  return (
-    <div
-      role="group"
-      aria-label="Camera"
-      className="absolute right-0 bottom-full mb-6 flex flex-col self-end rounded-2xl bg-white/95 text-ink shadow-panel
-                 phone:static phone:mb-5 phone:flex-row short:mb-3"
-    >
-      <CameraButton
-        label="Reset view"
-        path="m12 2 9 5v10l-9 5-9-5V7ZM3 7l9 5 9-5m-9 5v10"
-        onClick={view.reset}
-      />
-      <CameraButton
-        label="Zoom in"
-        path="M5 12h14M12 5v14"
-        onClick={() => view.zoom(1.25)}
-        disabled={!camera.canZoomIn}
-      />
-      <CameraButton
-        label="Zoom out"
-        path="M5 12h14"
-        onClick={() => view.zoom(0.8)}
-        disabled={!camera.canZoomOut}
-      />
-    </div>
-  );
-}
+import CameraControls from './components/CameraControls.tsx';
+import Compass from './components/Compass.tsx';
+import Playback from './components/Playback.tsx';
+import type { CameraState } from './viewer/camera.ts';
+import { lightingAt } from './viewer/lighting.ts';
+import { createView, type View } from './viewer/scene.ts';
 
 type Viewer =
   { status: 'loading' } | { status: 'ready'; view: View } | { status: 'fallback'; message: string };
