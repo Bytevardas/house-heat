@@ -1,7 +1,10 @@
 //! Courtyard House. Fixed geometry, constructed Lisbon equinox weather and
 //! prescribed balanced exchange. Switches apply at the start of an interval.
+#[cfg(target_arch = "wasm32")]
+mod browser;
 pub mod geometry;
 pub mod solar;
+pub mod spatial;
 
 use crate::network::{Balance, Boundary, Mixing, Network, Zone, ZoneInput};
 use crate::room::{
@@ -15,6 +18,7 @@ use std::f64::consts::{PI, TAU};
 /// Standard dry-air mass per m³, and sensible heat per kg dry air at 0.006 kg/kg.
 pub const DENSITY_KG_PER_M3: f64 = 101325.0 / (287.0 * 293.15 * (1.0 + 1.6077687e-5));
 pub const SPECIFIC_HEAT_J_PER_KG_K: f64 = 1004.84 + 1858.95 * 0.006;
+const BACKGROUND_ACH: f64 = 0.30;
 const GROUND_C: f64 = 20.0;
 const ROOFLIGHT_ID: &str = "cy-w12";
 const GLASS_ABSORPTANCE: f64 = 0.10508254247063453;
@@ -239,7 +243,9 @@ struct Aperture {
     daylight: Daylight,
 }
 
+#[derive(Clone)]
 struct Inputs {
+    open: bool,
     zones: Vec<ZoneInput>,
     surfaces: Vec<SurfaceInput>,
     apertures: Vec<f64>,
@@ -274,7 +280,7 @@ impl Inputs {
             };
             input.air = RoomInput {
                 outdoor_air_c: outdoor,
-                air_changes_per_hour: 0.3,
+                air_changes_per_hour: BACKGROUND_ACH,
                 internal_gain_w: gain,
                 cooling,
             };
@@ -299,6 +305,7 @@ impl Inputs {
             irradiance_w_per_m2: 0.0,
         };
         Self {
+            open: false,
             zones: vec![zone; ZONES.len()],
             surfaces: vec![surface; count],
             apertures: vec![0.0; OPENINGS.len()],
@@ -434,6 +441,7 @@ impl House {
         let outdoor = weather.outdoor_c(hour);
         let wave = (TAU * (hour - 12.0) / 24.0).cos().max(0.0);
         let next = &mut self.next;
+        next.open = controls.open;
         next.set_zone_inputs(outdoor, wave, controls.ac, self.options.capacity_factor)?;
         let diffuse = matches!(weather, Weather::Diffuse);
         let pulse = if (7.0..17.0).contains(&hour) {

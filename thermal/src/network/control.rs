@@ -10,6 +10,7 @@ enum Mode {
 
 /// Dense system for the small set of air and radiant nodes left after elimination.
 /// First Z rows are air, last Z rows are enclosure longwave balances.
+#[derive(Clone)]
 pub(super) struct System {
     matrix: Vec<f64>,
     load: Vec<f64>,

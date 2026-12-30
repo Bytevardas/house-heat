@@ -208,7 +208,7 @@ impl Surface {
 }
 
 // T[i] = offset[i] + fraction[i] * T[i+1], relative to a common origin.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Factor {
     inverse: f64,
     fraction: f64,
@@ -230,7 +230,7 @@ pub(crate) struct Coupling {
     pub between: f64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Layer {
     area: f64,
     outside: Film,

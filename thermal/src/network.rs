@@ -74,6 +74,7 @@ pub struct Balance {
     pub total_cooling_j: f64,
 }
 
+#[derive(Clone)]
 struct Partition {
     boundary: Boundary,
     layer: Layer,
@@ -132,6 +133,7 @@ impl Partition {
     }
 }
 
+#[derive(Clone)]
 pub struct Network {
     step_s: f64,
     steps: u64,
