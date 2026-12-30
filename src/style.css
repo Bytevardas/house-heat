@@ -69,3 +69,216 @@
     @apply box-border size-4.5 rounded-full border-3 border-white bg-accent shadow-md;
   }
 }
+
+.views {
+  right: calc(3.6% + 6rem);
+  top: 2.75rem;
+}
+
+.cut {
+  width: min(22rem, 92%);
+  align-self: center;
+  margin-bottom: 1rem;
+}
+
+.cut input {
+  background: linear-gradient(to right, #d6dcda var(--cut), var(--color-ink) var(--cut)) center /
+    100% 5px no-repeat;
+
+  &::-webkit-slider-thumb {
+    @apply size-5 appearance-none rounded-full border-3 border-white bg-ink shadow-md;
+  }
+
+  &::-moz-range-thumb {
+    @apply box-border size-5 rounded-full border-3 border-white bg-ink shadow-md;
+  }
+}
+
+.model canvas:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (width < 64rem) {
+  .views svg {
+    display: none;
+  }
+}
+
+@media (width < 52rem) {
+  .floor-label {
+    display: none;
+  }
+  .views button {
+    padding-inline: 0.7rem;
+  }
+}
+
+@media (width < 46rem) and (height > 36rem) {
+  .views {
+    inset: 6rem 4% auto;
+    margin-inline: auto;
+    max-width: 24rem;
+  }
+  .views button {
+    flex: 1;
+    padding-inline: 0;
+    font-size: 0.8125rem;
+  }
+  .model {
+    margin-top: 9.75rem;
+  }
+  .house-heading {
+    top: 1.5rem;
+  }
+}
+
+@media (width < 32rem) and (height > 48rem) {
+  main[data-view='exterior'] .model {
+    margin-top: 6rem;
+  }
+}
+
+@media (40rem < width < 80rem) {
+  main:not([data-view='exterior']) .model {
+    margin-inline: calc(3.6% + 3.25rem);
+  }
+}
+
+@media (width >= 80rem) and (height > 36rem) {
+  .views {
+    top: auto;
+    right: auto;
+    bottom: 8.75rem;
+    left: 3.6%;
+    flex-direction: column;
+  }
+  .views button {
+    justify-content: flex-start;
+  }
+  .cut {
+    position: absolute;
+    left: 3.6%;
+    bottom: 21.25rem;
+    width: 15rem;
+    margin: 0;
+  }
+  main:not([data-view='exterior']) .model {
+    margin: 6.75rem max(13.5rem, 15%) 0;
+  }
+  main[data-view='section'] .model {
+    margin-inline: max(19rem, 20%);
+  }
+}
+
+@media (max-height: 36rem) and (orientation: landscape), (max-height: 30rem) {
+  .views {
+    top: 0.375rem;
+    right: calc(3.6% + 4.5rem);
+    font-size: 0.8125rem;
+  }
+  .views svg {
+    display: none;
+  }
+  .cut {
+    position: absolute;
+    left: 3.6%;
+    bottom: 5rem;
+    width: 12.5rem;
+    margin: 0;
+  }
+  main[data-view='section'] .model {
+    margin-inline: 14.5rem 5.5rem;
+  }
+  main:not([data-view='exterior']) .model {
+    margin-top: 4.25rem;
+  }
+  .house-heading {
+    top: 0.75rem;
+  }
+}
+
+@media (width < 43rem) and (height <= 36rem) {
+  .views {
+    inset: 0.25rem calc(3.6% + 4.5rem) auto 0.75rem;
+  }
+  .views button {
+    flex: 1;
+    padding: 0;
+  }
+  main:has(.views) .house-heading > :first-child {
+    display: none;
+  }
+  .house-heading {
+    justify-content: flex-end;
+  }
+  main:has(.views) .model {
+    margin-top: 3.75rem;
+    margin-inline: 0.5rem 4.25rem;
+  }
+  main[data-view='section'] .model {
+    margin-left: 12.5rem;
+  }
+  .cut {
+    left: 0.75rem;
+    width: 11rem;
+    padding-inline: 0.75rem;
+  }
+  .cut-label {
+    font-size: 0.75rem;
+  }
+}
+
+@media (width < 32rem) and (height <= 36rem) {
+  .views {
+    font-size: 0.75rem;
+  }
+  .house-heading {
+    top: 0.625rem;
+    right: 0.875rem;
+  }
+  .house-heading > [aria-hidden] {
+    width: 3rem;
+    height: 3rem;
+  }
+  main[data-view='section'] .model {
+    margin-left: 0.5rem;
+  }
+}
+@media (width < 32rem) and (height <= 36rem),
+  (orientation: portrait) and (width <= 40rem) and (30rem < height <= 42rem) {
+  .cut {
+    position: static;
+    align-self: center;
+    display: flex;
+    align-items: center;
+    width: 92%;
+    margin-bottom: 0.5rem;
+    gap: 0.75rem;
+    padding-block: 0;
+  }
+  .cut-label {
+    display: none;
+  }
+  .cut > :last-child {
+    flex: 1;
+  }
+}
+@media (width < 32rem) and (height <= 30rem), (width < 32rem) and (orientation: landscape) {
+  main[data-view='section'] .camera-controls {
+    margin-bottom: 3.5rem;
+  }
+}
+
+@media (width <= 40rem) and (30rem < height <= 36rem) and (orientation: portrait) {
+  main:has(.views) .model {
+    margin-inline: 0;
+  }
+  .house-heading {
+    top: 0.75rem;
+  }
+}
+@media (width < 26rem) and (height <= 30rem) {
+  .timeline + div > :nth-child(even) {
+    display: none;
+  }
+}

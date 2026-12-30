@@ -37,7 +37,7 @@ export default function CameraControls({ view, camera }: { view: View; camera: C
     <div
       role="group"
       aria-label="Camera"
-      className="absolute right-0 bottom-full mb-6 flex flex-col self-end rounded-2xl bg-white/95 text-ink shadow-panel
+      className="camera-controls absolute right-0 bottom-full mb-6 flex flex-col self-end rounded-2xl bg-white/95 text-ink shadow-panel
                  phone:static phone:mb-5 phone:flex-row short:mb-3"
     >
       <CameraButton

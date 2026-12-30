@@ -2,9 +2,10 @@ import { useCallback, useLayoutEffect, useMemo, useState, type CSSProperties } f
 import CameraControls from './components/CameraControls.tsx';
 import Compass from './components/Compass.tsx';
 import Playback from './components/Playback.tsx';
+import { SectionControl, ViewControls } from './components/ViewControls.tsx';
 import type { CameraState } from './viewer/camera.ts';
 import { lightingAt } from './viewer/lighting.ts';
-import { createView, type View } from './viewer/scene.ts';
+import { createView, sectionRange, type HouseView, type View } from './viewer/scene.ts';
 
 type Viewer =
   { status: 'loading' } | { status: 'ready'; view: View } | { status: 'fallback'; message: string };
@@ -12,6 +13,8 @@ type Viewer =
 export default function App() {
   const [viewer, setViewer] = useState<Viewer>({ status: 'loading' });
   const [camera, setCamera] = useState<CameraState>();
+  const [mode, setMode] = useState<HouseView>('exterior');
+  const [sectionX, setSectionX] = useState(sectionRange.initial);
   const [position, setPosition] = useState(15 * 60);
   const minute = Math.floor(position);
   const lighting = useMemo(() => lightingAt(minute), [minute]);
@@ -33,7 +36,10 @@ export default function App() {
         setViewer(
           result
             ? { status: 'ready', view: result }
-            : { status: 'fallback', message: 'Enable WebGL for playback and camera controls.' },
+            : {
+                status: 'fallback',
+                message: 'Interactive views and playback need WebGL with stencil support.',
+              },
         );
       },
       (error) => {
@@ -56,12 +62,17 @@ export default function App() {
     view?.setLighting(lighting);
   }, [view, lighting]);
 
+  useLayoutEffect(() => {
+    view?.setView(mode, sectionX);
+  }, [view, mode, sectionX]);
+
   return (
     <main
+      data-view={mode}
       className={`relative isolate flex h-dvh flex-col overflow-hidden bg-(--sky) ${lighting.day < 0.22 ? 'text-white' : 'text-ink'}`}
       style={skyStyle}
     >
-      <div className="pointer-events-none absolute inset-x-[3.6%] top-10 z-10 flex justify-between phone:inset-x-5 phone:top-6 short:top-4">
+      <div className="house-heading pointer-events-none absolute inset-x-[3.6%] top-10 z-10 flex justify-between phone:inset-x-5 phone:top-6 short:top-4">
         <div>
           <h1 className="text-[clamp(1.625rem,2.4vw,2.375rem)] leading-tight font-semibold tracking-[-0.05em] short:text-xl">
             Courtyard House
@@ -82,7 +93,8 @@ export default function App() {
         {camera && <Compass bearing={camera.bearing} />}
       </div>
 
-      <div className="relative mt-24 min-h-0 flex-1 drop-shadow-[0_18px_15px_#17281929] xl:mt-6 short:mt-12">
+      {view && <ViewControls mode={mode} onSelect={setMode} />}
+      <div className="model relative mt-24 min-h-0 flex-1 drop-shadow-[0_18px_15px_#17281929] xl:mt-6 short:mt-12">
         {viewer.status === 'fallback' ? (
           <img
             className="size-full object-contain"
@@ -93,10 +105,17 @@ export default function App() {
           <canvas
             ref={mountScene}
             className="size-full cursor-grab active:cursor-grabbing"
-            aria-label="Courtyard House with a pool and garden"
+            tabIndex={mode === 'exterior' ? undefined : 0}
+            aria-label={
+              mode === 'exterior'
+                ? 'Courtyard House with a pool and garden'
+                : `Courtyard House, ${mode} view. Zoom and use arrow keys to pan.`
+            }
           />
         )}
       </div>
+
+      {view && mode === 'section' && <SectionControl position={sectionX} onChange={setSectionX} />}
 
       {viewer.status === 'fallback' && (
         <p className="m-auto mb-10 px-5 text-center text-sm text-balance">
