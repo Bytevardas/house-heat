@@ -1,4 +1,6 @@
-//! One-dimensional heat conduction through a homogeneous wall, per square metre.
+//! Transient heat conduction through a wall and sensible heat balance in one room.
+
+pub mod room;
 
 use std::{fmt, mem};
 
