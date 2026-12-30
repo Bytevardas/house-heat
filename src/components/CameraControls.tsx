@@ -38,7 +38,7 @@ export default function CameraControls({ view, camera }: { view: View; camera: C
       role="group"
       aria-label="Camera"
       className="camera-controls absolute right-0 bottom-full mb-6 flex flex-col self-end rounded-2xl bg-white/95 text-ink shadow-panel
-                 phone:static phone:mb-5 phone:flex-row short:mb-3"
+                 short:mb-3 stacked:static stacked:mb-0 stacked:flex-row"
     >
       <CameraButton
         label="Reset view"

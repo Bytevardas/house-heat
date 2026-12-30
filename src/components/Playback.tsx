@@ -44,7 +44,7 @@ export default function Playback({ minute, onMinuteChange }: PlaybackProps) {
   return (
     <section
       aria-label="Daylight playback"
-      className="mx-auto grid w-full max-w-3xl grid-cols-[auto_auto_1fr_auto] items-center gap-x-6
+      className="grid w-full max-w-3xl min-w-0 grid-cols-[auto_auto_1fr_auto] items-center gap-x-6
                  rounded-3xl bg-white/95 p-4 text-ink shadow-panel
                  phone:grid-cols-[auto_auto_1fr] phone:gap-x-4 phone:gap-y-2 short:gap-x-3 short:p-2"
     >
@@ -69,7 +69,7 @@ export default function Playback({ minute, onMinuteChange }: PlaybackProps) {
         </time>
         <span className="text-xs text-muted">Solar time</span>
       </div>
-      <div className="min-w-0 phone:order-last phone:col-span-full">
+      <div className="@container min-w-0 phone:order-last phone:col-span-full">
         <input
           type="range"
           className="timeline block h-8 w-full cursor-pointer appearance-none"
@@ -80,11 +80,13 @@ export default function Playback({ minute, onMinuteChange }: PlaybackProps) {
           value={minute}
           onChange={scrub}
         />
-        <div className="flex justify-between text-xs text-muted tabular-nums" aria-hidden="true">
+        <ol className="flex justify-between text-xs text-muted tabular-nums" aria-hidden="true">
           {['00', '06', '12', '18', '24'].map((hour) => (
-            <span key={hour}>{hour}</span>
+            <li key={hour} className="@max-[7rem]:even:hidden">
+              {hour}
+            </li>
           ))}
-        </div>
+        </ol>
       </div>
       <label className="relative justify-self-end">
         <select

@@ -2,13 +2,30 @@ import { useCallback, useLayoutEffect, useMemo, useState, type CSSProperties } f
 import CameraControls from './components/CameraControls.tsx';
 import Compass from './components/Compass.tsx';
 import Playback from './components/Playback.tsx';
+import VentilationControl from './components/VentilationControl.tsx';
 import { SectionControl, ViewControls } from './components/ViewControls.tsx';
 import type { CameraState } from './viewer/camera.ts';
 import { lightingAt } from './viewer/lighting.ts';
-import { createView, sectionRange, type HouseView, type View } from './viewer/scene.ts';
+import {
+  createView,
+  sectionRange,
+  type HouseView,
+  type Ventilation,
+  type View,
+} from './viewer/scene.ts';
 
 type Viewer =
   { status: 'loading' } | { status: 'ready'; view: View } | { status: 'fallback'; message: string };
+
+interface VentilationChange {
+  solarMinute: number;
+  ventilation: Ventilation;
+}
+
+// Solar time can repeat or go backwards, so changes stay in input order.
+function currentVentilation(changes: VentilationChange[]) {
+  return changes.at(-1)?.ventilation ?? 'closed';
+}
 
 export default function App() {
   const [viewer, setViewer] = useState<Viewer>({ status: 'loading' });
@@ -16,6 +33,8 @@ export default function App() {
   const [mode, setMode] = useState<HouseView>('exterior');
   const [sectionX, setSectionX] = useState(sectionRange.initial);
   const [position, setPosition] = useState(15 * 60);
+  const [ventilationChanges, setVentilationChanges] = useState<VentilationChange[]>([]);
+  const ventilation = currentVentilation(ventilationChanges);
   const minute = Math.floor(position);
   const lighting = useMemo(() => lightingAt(minute), [minute]);
   const skyStyle: CSSProperties & { '--sky': string } = { '--sky': lighting.sky };
@@ -65,6 +84,20 @@ export default function App() {
   useLayoutEffect(() => {
     view?.setView(mode, sectionX);
   }, [view, mode, sectionX]);
+
+  useLayoutEffect(() => {
+    view?.setVentilation(ventilation);
+  }, [view, ventilation]);
+
+  function toggleVentilation() {
+    setVentilationChanges((changes) => [
+      ...changes,
+      {
+        solarMinute: position,
+        ventilation: currentVentilation(changes) === 'open' ? 'closed' : 'open',
+      },
+    ]);
+  }
 
   return (
     <main
@@ -128,7 +161,8 @@ export default function App() {
         </p>
       )}
       {view && (
-        <div className="relative mx-[3.6%] mb-8 flex shrink-0 flex-col phone:mx-4 phone:mb-4 short:mb-2">
+        <div className="relative mx-[3.6%] mb-8 flex shrink-0 justify-center gap-4 phone:mx-4 phone:mb-4 phone:gap-y-5 short:mb-2 short:gap-3 stacked:flex-wrap stacked:justify-between stacked:gap-x-1">
+          <VentilationControl open={ventilation === 'open'} onToggle={toggleVentilation} />
           {camera && <CameraControls view={view} camera={camera} />}
           <Playback minute={minute} onMinuteChange={setPosition} />
         </div>

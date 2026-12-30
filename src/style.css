@@ -19,6 +19,12 @@
   }
 }
 
+@custom-variant stacked {
+  @media (width < 32rem), (width <= 40rem) and (orientation: portrait) {
+    @slot;
+  }
+}
+
 @layer base {
   button:enabled,
   select {
@@ -240,8 +246,8 @@
     width: 3rem;
     height: 3rem;
   }
-  main[data-view='section'] .model {
-    margin-left: 0.5rem;
+  main:has(.views) .model {
+    margin-inline: 0;
   }
 }
 @media (width < 32rem) and (height <= 36rem),
@@ -263,22 +269,11 @@
     flex: 1;
   }
 }
-@media (width < 32rem) and (height <= 30rem), (width < 32rem) and (orientation: landscape) {
-  main[data-view='section'] .camera-controls {
-    margin-bottom: 3.5rem;
-  }
-}
-
 @media (width <= 40rem) and (30rem < height <= 36rem) and (orientation: portrait) {
   main:has(.views) .model {
     margin-inline: 0;
   }
   .house-heading {
     top: 0.75rem;
-  }
-}
-@media (width < 26rem) and (height <= 30rem) {
-  .timeline + div > :nth-child(even) {
-    display: none;
   }
 }
