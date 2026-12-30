@@ -1,9 +1,5 @@
 const minutesPerDay = 24 * 60;
 
-export function advanceTime(minutes: number, elapsedSeconds: number, minutesPerSecond: number) {
-  return (minutes + elapsedSeconds * minutesPerSecond) % minutesPerDay;
-}
-
 export function formatTime(minutes: number) {
   const hours = Math.floor(minutes / 60);
   const remainder = Math.floor(minutes % 60);

@@ -4,7 +4,9 @@ import {
   ColorManagement,
   DirectionalLight,
   MathUtils,
-  type MeshStandardMaterial,
+  type Material,
+  LineBasicMaterial,
+  MeshStandardMaterial,
   type Scene,
 } from 'three';
 import { equinoxSun } from '../day.ts';
@@ -32,6 +34,7 @@ export function createLighting(
   scene: Scene,
   glass: MeshStandardMaterial,
   water: MeshStandardMaterial,
+  materials: Material[],
 ) {
   const ambient = new AmbientLight();
   const fill = new DirectionalLight(0xccdaff);
@@ -60,9 +63,34 @@ export function createLighting(
   scene.add(ambient, sun, fill);
 
   let interior = false;
+  let mapped = false;
   let daylight = 1;
 
+  // The plan uses unclipped stair clones as well as the original materials.
+  // Keep the architecture's brightness but reserve hue for temperature.
+  const colours = materials
+    .filter(
+      (material) =>
+        material instanceof MeshStandardMaterial || material instanceof LineBasicMaterial,
+    )
+    .map(({ color }) => ({ color, original: color.clone() }));
+
+  function setNeutral(mapped: boolean) {
+    for (const { color, original } of colours) {
+      if (mapped) color.setScalar(original.r * 0.2126 + original.g * 0.7152 + original.b * 0.0722);
+      else color.copy(original);
+    }
+  }
+
   function updateFill() {
+    // Keep architectural shading constant under the temperature scale.
+    if (mapped && fill.castShadow) {
+      ambient.color.set(0xd0d0d0);
+      fill.color.set(0xffffff);
+      fill.intensity = 0.43;
+      return;
+    }
+    fill.color.set(fill.castShadow ? 0xfffbf3 : 0xccdaff);
     ambient.color.set(0x303d65).lerp(daytimeAmbient, daylight);
     if (interior) ambient.color.lerp(interiorFill, 0.23);
     if (fill.castShadow) {
@@ -76,7 +104,6 @@ export function createLighting(
     interior = inside;
     fill.castShadow = planHeight !== null;
     ambient.intensity = fill.castShadow ? 0.74 : 1;
-    fill.color.set(fill.castShadow ? 0xfffbf3 : 0xccdaff);
     if (planHeight === null) {
       fill.position.set(inside ? -2 : 1, 2, -1);
     } else {
@@ -94,17 +121,19 @@ export function createLighting(
     fill.shadow.needsUpdate = true;
   }
 
-  function update({ direction, day, highSun }: Lighting) {
+  function update({ direction, day, highSun }: Lighting, mapVisible: boolean) {
+    if (mapped !== mapVisible) setNeutral(mapVisible);
+    mapped = mapVisible;
     const { east, up, south } = direction;
     sun.position.set(east, up, south).multiplyScalar(30);
     sun.intensity = MathUtils.smoothstep(up, 0, 0.32);
-    sun.visible = up > 0;
+    sun.visible = up > 0 && !mapped;
     sun.color.set(0xff9a54).lerp(noonSun, highSun);
     sun.shadow.needsUpdate = true;
     daylight = day;
     updateFill();
-    glass.emissive.set(0xffb358).multiplyScalar(0.85 * (1 - day));
-    water.emissive.set(0x167c8c).multiplyScalar(1 - day);
+    glass.emissive.set(0xffb358).multiplyScalar(mapped ? 0 : 0.85 * (1 - day));
+    water.emissive.set(0x167c8c).multiplyScalar(mapped ? 0 : 1 - day);
   }
 
   function dispose() {

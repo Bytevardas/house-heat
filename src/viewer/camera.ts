@@ -145,6 +145,7 @@ export function createCameras(canvas: HTMLCanvasElement, onChange: () => void) {
     resize: (width: number, height: number) => active.resize(width, height),
     zoom: (factor: number) => active.zoom(factor),
     reset: () => active.controls.reset(),
+    resetPlan: () => plan.controls.reset(),
     dispose,
   };
 }

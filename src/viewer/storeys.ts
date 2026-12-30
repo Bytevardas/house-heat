@@ -105,5 +105,6 @@ export function createStoreyDisplay(storeys: ReadonlyMap<string, Object3D>) {
     for (const material of wholeStair.values()) material.dispose();
   }
 
-  return { update, dispose, stairEdges };
+  const planMaterials = [...wholeStair.values(), stairEdges.material];
+  return { update, dispose, stairEdges, planMaterials };
 }

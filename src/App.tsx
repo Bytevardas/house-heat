@@ -1,44 +1,48 @@
 import { useCallback, useLayoutEffect, useMemo, useState, type CSSProperties } from 'react';
+import AirProbe from './components/AirProbe.tsx';
+import AirMarkers from './components/AirMarkers.tsx';
 import CameraControls from './components/CameraControls.tsx';
 import Compass from './components/Compass.tsx';
+import HouseSwitch from './components/HouseSwitch.tsx';
 import Playback from './components/Playback.tsx';
-import VentilationControl from './components/VentilationControl.tsx';
+import RoomDetails from './components/RoomDetails.tsx';
+import Temperatures from './components/Temperatures.tsx';
 import { SectionControl, ViewControls } from './components/ViewControls.tsx';
+import type { RoomId } from './rooms.ts';
+import { useSimulation } from './simulation/useSimulation.ts';
 import type { CameraState } from './viewer/camera.ts';
 import { lightingAt } from './viewer/lighting.ts';
-import {
-  createView,
-  sectionRange,
-  type HouseView,
-  type Ventilation,
-  type View,
-} from './viewer/scene.ts';
+import { createView, sectionRange, type HouseView, type View } from './viewer/scene.ts';
 
 type Viewer =
   { status: 'loading' } | { status: 'ready'; view: View } | { status: 'fallback'; message: string };
-
-interface VentilationChange {
-  solarMinute: number;
-  ventilation: Ventilation;
-}
-
-// Solar time can repeat or go backwards, so changes stay in input order.
-function currentVentilation(changes: VentilationChange[]) {
-  return changes.at(-1)?.ventilation ?? 'closed';
-}
 
 export default function App() {
   const [viewer, setViewer] = useState<Viewer>({ status: 'loading' });
   const [camera, setCamera] = useState<CameraState>();
   const [mode, setMode] = useState<HouseView>('exterior');
   const [sectionX, setSectionX] = useState(sectionRange.initial);
-  const [position, setPosition] = useState(15 * 60);
-  const [ventilationChanges, setVentilationChanges] = useState<VentilationChange[]>([]);
-  const ventilation = currentVentilation(ventilationChanges);
-  const minute = Math.floor(position);
-  const lighting = useMemo(() => lightingAt(minute), [minute]);
-  const skyStyle: CSSProperties & { '--sky': string } = { '--sky': lighting.sky };
+  const [showTemperatures, setShowTemperatures] = useState(true);
+  const [inspection, setInspection] = useState<RoomId | 'all' | null>(null);
   const view = viewer.status === 'ready' ? viewer.view : null;
+  const simulation = useSimulation(view !== null);
+  const { snapshot, status, playback } = simulation;
+  const plan = mode === 'ground' || mode === 'upper';
+  const field = plan && showTemperatures && snapshot ? snapshot.field : null;
+  const ventilation = simulation.open ? 'open' : 'closed';
+  const minute = playback.minute + playback.second / 60;
+  const lighting = useMemo(() => lightingAt(minute), [minute]);
+  // The sky passes through mid-grey at twilight. Use full contrast there.
+  const textColor =
+    lighting.day < 0.23 ? 'text-white' : lighting.day < 0.42 ? 'text-black' : 'text-ink';
+  const skyStyle: CSSProperties & { '--sky': string } = { '--sky': lighting.sky };
+
+  // Explicit room shortcuts must reveal the room even after a close-up.
+  // Normal floor changes keep the shared camera position.
+  function showFloor(floor: HouseView) {
+    view?.resetPlan();
+    setMode(floor);
+  }
 
   const mountScene = useCallback((canvas: HTMLCanvasElement) => {
     const controller = new AbortController();
@@ -78,8 +82,8 @@ export default function App() {
   }, []);
 
   useLayoutEffect(() => {
-    view?.setLighting(lighting);
-  }, [view, lighting]);
+    view?.setConditions(lighting, field);
+  }, [view, lighting, field]);
 
   useLayoutEffect(() => {
     view?.setView(mode, sectionX);
@@ -89,20 +93,10 @@ export default function App() {
     view?.setVentilation(ventilation);
   }, [view, ventilation]);
 
-  function toggleVentilation() {
-    setVentilationChanges((changes) => [
-      ...changes,
-      {
-        solarMinute: position,
-        ventilation: currentVentilation(changes) === 'open' ? 'closed' : 'open',
-      },
-    ]);
-  }
-
   return (
     <main
       data-view={mode}
-      className={`relative isolate flex h-dvh flex-col overflow-hidden bg-(--sky) ${lighting.day < 0.22 ? 'text-white' : 'text-ink'}`}
+      className={`relative isolate flex h-dvh flex-col overflow-hidden bg-(--sky) ${textColor}`}
       style={skyStyle}
     >
       <div className="house-heading pointer-events-none absolute inset-x-[3.6%] top-10 z-10 flex justify-between phone:inset-x-5 phone:top-6 short:top-4">
@@ -110,7 +104,9 @@ export default function App() {
           <h1 className="text-[clamp(1.625rem,2.4vw,2.375rem)] leading-tight font-semibold tracking-[-0.05em] short:text-xl">
             Courtyard House
           </h1>
-          <p className="mt-1.5 flex items-center gap-1.5 text-sm opacity-75 phone:text-xs short:mt-0.5 short:text-xs">
+          <p
+            className={`mt-1.5 flex items-center gap-1.5 text-sm phone:text-xs short:mt-0.5 short:text-xs ${lighting.day > 0.8 ? 'opacity-75' : ''}`}
+          >
             <svg
               viewBox="0 0 24 24"
               className="size-4 fill-none stroke-current"
@@ -127,6 +123,48 @@ export default function App() {
       </div>
 
       {view && <ViewControls mode={mode} onSelect={setMode} />}
+      {view && !snapshot && (
+        <div
+          role="status"
+          className="temperatures z-10 flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-white px-2 text-center text-sm text-ink shadow-panel"
+        >
+          {status === 'loading' ? (
+            'Calculating temperatures…'
+          ) : (
+            <>
+              Simulation unavailable
+              <button
+                type="button"
+                className="min-h-11 font-semibold underline"
+                onClick={simulation.retry}
+              >
+                Retry
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {snapshot && (
+        <Temperatures
+          snapshot={snapshot}
+          visible={showTemperatures}
+          mode={mode}
+          sectionX={sectionX}
+          onToggle={() => setShowTemperatures((visible) => !visible)}
+          onInspect={setInspection}
+          onFloor={showFloor}
+        />
+      )}
+      {snapshot && inspection && (
+        <RoomDetails
+          snapshot={snapshot}
+          open={simulation.open}
+          ac={simulation.ac}
+          selection={inspection}
+          onSelect={setInspection}
+          onFloor={showFloor}
+        />
+      )}
       <div className="model relative mt-24 min-h-0 flex-1 drop-shadow-[0_18px_15px_#17281929] xl:mt-6 short:mt-12">
         {viewer.status === 'fallback' ? (
           <img
@@ -137,15 +175,29 @@ export default function App() {
         ) : (
           <canvas
             ref={mountScene}
-            className="size-full cursor-grab active:cursor-grabbing"
+            className="peer size-full cursor-grab active:cursor-grabbing"
             tabIndex={mode === 'exterior' ? undefined : 0}
             aria-label={
               mode === 'exterior'
                 ? 'Courtyard House with a pool and garden'
-                : `Courtyard House, ${mode} view. Zoom and use arrow keys to pan.`
+                : field
+                  ? `Courtyard House, ${mode} plan. Enter to explore local air. Arrows to move, Enter for room details, Escape to return to pan.`
+                  : `Courtyard House, ${mode} view. Zoom and use arrow keys to pan.`
             }
           />
         )}
+        {field && view && !inspection && (
+          <AirProbe key={mode} view={view} onInspect={setInspection} />
+        )}
+        {showTemperatures && mode === 'section' && view && snapshot && (
+          <AirMarkers view={view} rooms={snapshot.rooms} onInspect={setInspection} />
+        )}
+        <p
+          role="status"
+          className="pointer-events-none absolute inset-0 hidden place-items-center text-sm peer-aria-busy:grid"
+        >
+          Restoring house view…
+        </p>
       </div>
 
       {view && mode === 'section' && <SectionControl position={sectionX} onChange={setSectionX} />}
@@ -161,10 +213,21 @@ export default function App() {
         </p>
       )}
       {view && (
-        <div className="relative mx-[3.6%] mb-8 flex shrink-0 justify-center gap-4 phone:mx-4 phone:mb-4 phone:gap-y-5 short:mb-2 short:gap-3 stacked:flex-wrap stacked:justify-between stacked:gap-x-1">
-          <VentilationControl open={ventilation === 'open'} onToggle={toggleVentilation} />
+        <div className="controls relative mx-[3.6%] mb-8 flex shrink-0 justify-center gap-4 phone:mb-4 short:mb-2 short:gap-3">
+          <HouseSwitch
+            label="Ventilation"
+            enabled={simulation.open}
+            disabled={status === 'loading'}
+            onToggle={simulation.toggleVentilation}
+          />
+          <HouseSwitch
+            label="AC"
+            enabled={simulation.ac}
+            disabled={status !== 'ready'}
+            onToggle={simulation.toggleAc}
+          />
           {camera && <CameraControls view={view} camera={camera} />}
-          <Playback minute={minute} onMinuteChange={setPosition} />
+          <Playback {...playback} />
         </div>
       )}
     </main>

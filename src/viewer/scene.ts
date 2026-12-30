@@ -1,7 +1,10 @@
 import { MathUtils, PCFSoftShadowMap, Scene, sRGBEncoding, WebGLRenderer } from 'three';
+import type { AirField } from '../simulation/solver.ts';
+import { createAirMap, type AirSample } from './airMap.ts';
 import { createCameras, type CameraState } from './camera.ts';
 import { readHouse } from './house.ts';
 import { createLighting, type Lighting } from './lighting.ts';
+import { positionAirMarkers } from './roomAnchors.ts';
 import { createSection } from './section.ts';
 import { createStoreyDisplay } from './storeys.ts';
 
@@ -11,12 +14,27 @@ export type HouseView = 'exterior' | 'ground' | 'upper' | 'section';
 // Metres east of the plot centre. Start on the lower stair flight.
 export const sectionRange = { min: -5.75, max: 5.7, initial: -1.41 };
 
+export interface PlanFrame {
+  width: number;
+  height: number;
+  scale: number;
+  east: number;
+  north: number;
+  sample: AirSample;
+}
+
+type PlanObserver = (frame: PlanFrame | null) => void;
+
 export interface View {
+  canvas: HTMLCanvasElement;
+  observePlan: (listener: PlanObserver) => () => void;
   setView: (mode: HouseView, sectionX: number) => void;
-  setLighting: (lighting: Lighting) => void;
+  setConditions: (lighting: Lighting, field: AirField | null) => void;
   setVentilation: (target: Ventilation) => void;
+  attachAirMarkers: (layer: HTMLElement | null) => () => void;
   zoom: (factor: number) => void;
   reset: () => void;
+  resetPlan: () => void;
   dispose: () => void;
 }
 
@@ -48,14 +66,23 @@ export async function createView(
   const scene = new Scene();
   const storeys = createStoreyDisplay(house.storeys);
   const section = createSection(house.materials);
-  scene.add(house.site, section.cap, storeys.stairEdges);
-  const lighting = createLighting(scene, house.glass, house.water);
+  const airMap = createAirMap();
+  scene.add(house.site, section.cap, storeys.stairEdges, airMap.mesh);
+  let field: AirField | null = null;
+  let planFrame: PlanFrame | null = null;
+  let observerPlan: PlanObserver | null = null;
+  const lighting = createLighting(scene, house.glass, house.water, [
+    ...house.materials,
+    ...storeys.planMaterials,
+  ]);
   const cameras = createCameras(canvas, cameraChanged);
   let mode: HouseView = 'exterior';
   let cutX: number | null = null;
   let frame: number | null = null;
   let disposed = false;
   let resizePending = true;
+  let markers: HTMLElement | null = null;
+  let projectionChanged = true;
   let stop = 0;
   let phase = 0;
   let startPhase = 0;
@@ -72,8 +99,25 @@ export async function createView(
     );
   }
 
+  function updateMarkers() {
+    if (markers && cutX !== null) {
+      markers.hidden = false;
+      positionAirMarkers(markers, cameras.camera, cutX);
+    }
+    projectionChanged = false;
+  }
+
+  function attachAirMarkers(layer: HTMLElement | null) {
+    markers = layer;
+    if (!resizePending && !projectionChanged) updateMarkers();
+    return () => {
+      markers = null;
+    };
+  }
+
   function draw(now: number) {
     frame = null;
+    if (renderer.getContext().isContextLost()) return;
     // Resizing clears the canvas, so defer it until this frame.
     if (resizePending) {
       const { clientWidth: width, clientHeight: height } = canvas;
@@ -81,6 +125,7 @@ export async function createView(
       cameras.resize(width, height);
       if (!bufferFits(width, height)) renderer.setSize(width, height, false);
       resizePending = false;
+      projectionChanged = true;
     }
     if (phase !== stop) {
       const elapsed = Math.max(0, now - startedAt) / travelDurationMs;
@@ -89,8 +134,28 @@ export async function createView(
       lighting.refreshShadows();
       if (phase !== stop) requestDraw();
     }
+    const camera = cameras.camera;
+    if (field && (mode === 'ground' || mode === 'upper')) {
+      planFrame = {
+        width: canvas.clientWidth,
+        height: canvas.clientHeight,
+        scale: (canvas.clientWidth * camera.zoom) / (camera.right - camera.left),
+        east: camera.position.x,
+        north: -camera.position.z,
+        sample: airMap.update(mode, field),
+      };
+    } else {
+      airMap.mesh.visible = false;
+      planFrame = null;
+    }
     section.beforeRender(renderer);
-    renderer.render(scene, cameras.camera);
+    renderer.render(scene, camera);
+    observerPlan?.(planFrame);
+    // Use this draw's camera matrices so the labels never trail a pan or cut.
+    if (projectionChanged) {
+      updateMarkers();
+      canvas.ariaBusy = null;
+    }
   }
 
   function setView(next: HouseView, sectionX: number) {
@@ -110,6 +175,7 @@ export async function createView(
       resizePending = true;
       onCameraChange(cameras.getState());
     }
+    projectionChanged = true;
     cutX = position;
     if (cutX !== null) section.move(cameras.camera, cutX);
     requestDraw();
@@ -127,6 +193,7 @@ export async function createView(
 
   function cameraChanged() {
     if (disposed) return;
+    projectionChanged = true;
     onCameraChange(cameras.getState());
     requestDraw();
   }
@@ -139,23 +206,40 @@ export async function createView(
   onCameraChange(cameras.getState());
   observer.observe(canvas);
 
-  function setLighting(value: Lighting) {
-    lighting.update(value);
+  function setConditions(value: Lighting, next: AirField | null) {
+    field = next;
+    lighting.update(value, field !== null);
     requestDraw();
+  }
+
+  function suspend() {
+    // Three skips rendering while the context is lost. No overlay can
+    // reference the old projection until a new frame has been drawn.
+    canvas.ariaBusy = 'true';
+    resizePending = true;
+    planFrame = null;
+    observerPlan?.(null);
+    if (markers) markers.hidden = true;
   }
 
   function restore() {
     lighting.refreshShadows();
     requestDraw();
   }
+  canvas.addEventListener('webglcontextlost', suspend);
   canvas.addEventListener('webglcontextrestored', restore);
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    markers = null;
+    observerPlan = null;
+    airMap.dispose();
     if (frame !== null) cancelAnimationFrame(frame);
     observer.disconnect();
+    canvas.removeEventListener('webglcontextlost', suspend);
     canvas.removeEventListener('webglcontextrestored', restore);
+    canvas.ariaBusy = null;
     cameras.dispose();
     section.dispose();
     storeys.dispose();
@@ -165,11 +249,21 @@ export async function createView(
   }
 
   return {
+    canvas,
+    observePlan(listener) {
+      observerPlan = listener;
+      if (!resizePending && !projectionChanged) listener(planFrame);
+      return () => {
+        observerPlan = null;
+      };
+    },
     setView,
-    setLighting,
+    setConditions,
     setVentilation,
+    attachAirMarkers,
     zoom: cameras.zoom,
     reset: cameras.reset,
+    resetPlan: cameras.resetPlan,
     dispose,
   };
 }
