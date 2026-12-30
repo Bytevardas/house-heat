@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@source not '../thermal';
 
 @theme {
   --color-ink: #232e2e;
