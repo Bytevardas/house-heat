@@ -1,5 +1,7 @@
-//! Transient heat conduction through a wall and sensible heat balance in one room.
+//! Transient heat conduction and sensible heat balances for walls, rooms and coupled zones.
 
+pub mod courtyard;
+pub mod network;
 pub mod room;
 
 use std::{fmt, mem};

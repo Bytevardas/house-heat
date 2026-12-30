@@ -1,4 +1,4 @@
-use super::{RoomError, Solution, coefficient, nonnegative, positive, require, temperature};
+use super::{RoomError, coefficient, nonnegative, positive, require, temperature};
 use crate::ABSOLUTE_ZERO_C;
 use std::mem;
 
@@ -66,7 +66,7 @@ pub struct SurfaceStep {
 }
 
 impl SurfaceInput {
-    pub(super) fn validate(self) -> Result<(), RoomError> {
+    pub(crate) fn validate(self) -> Result<(), RoomError> {
         temperature(self.outside_air_c, "outside_air_c")?;
         temperature(self.outside_radiant_c, "outside_radiant_c")?;
         nonnegative(self.irradiance_w_per_m2, "irradiance_w_per_m2")
@@ -207,7 +207,7 @@ impl Surface {
     }
 }
 
-// T[i] = offset[i] + fraction[i] * T[i+1], relative to the old air temperature.
+// T[i] = offset[i] + fraction[i] * T[i+1], relative to a common origin.
 #[derive(Debug)]
 struct Factor {
     inverse: f64,
@@ -224,20 +224,20 @@ impl Factor {
 
 /// Conductances after eliminating the layers and their faces.
 #[derive(Debug, Default)]
-pub(super) struct Coupling {
+pub(crate) struct Coupling {
     pub air: f64,
     pub radiant: f64,
     pub between: f64,
 }
 
 #[derive(Debug)]
-pub(super) struct Layer {
+pub(crate) struct Layer {
     area: f64,
     outside: Film,
     inside: Film,
     absorptance: f64,
-    pub(super) transmitting_area: f64,
-    pub(super) solar_share: f64,
+    pub(crate) transmitting_area: f64,
+    pub(crate) solar_share: f64,
     face_conductance: f64,
     cell_capacity: f64,
     storage_rate: f64,
@@ -252,11 +252,7 @@ pub(super) struct Layer {
 }
 
 impl Layer {
-    pub(super) fn new(
-        surface: Surface,
-        step_s: f64,
-        coupling: &mut Coupling,
-    ) -> Result<Self, RoomError> {
+    pub(crate) fn new(surface: Surface, step_s: f64) -> Result<(Self, Coupling), RoomError> {
         let grid = surface.validated_grid(step_s)?;
         let area = surface.area_m2;
         let outside = surface.outside;
@@ -285,11 +281,13 @@ impl Layer {
         let hc = inside.convection_w_per_m2_k;
         let hr = inside.radiation_w_per_m2_k;
         let inside_inverse = coefficient((upstream + hc + hr).recip())?;
-        coupling.air += area * hc * (upstream * inside_inverse);
-        coupling.radiant += area * hr * (upstream * inside_inverse);
-        coupling.between += area * hc * (hr * inside_inverse);
+        let coupling = Coupling {
+            air: area * hc * (upstream * inside_inverse),
+            radiant: area * hr * (upstream * inside_inverse),
+            between: area * hc * (hr * inside_inverse),
+        };
 
-        Ok(Self {
+        let layer = Self {
             area,
             outside,
             inside,
@@ -307,31 +305,64 @@ impl Layer {
             outside_offset: 0.0,
             inside_offset: 0.0,
             next: SurfaceStep::default(),
-        })
+        };
+        Ok((layer, coupling))
     }
 
-    pub(super) fn temperatures_c(&self) -> &[f64] {
+    /// Inside, outside and cross-face temperature responses per W/m² added.
+    /// The off-diagonal entry is the same in both directions by reciprocity.
+    pub(crate) fn response(&self) -> (f64, f64, f64) {
+        let mut outside = self.outside_factor.inverse;
+        let mut through = self.outside_factor.fraction;
+        for factor in &self.factors {
+            outside += through * through * factor.inverse;
+            through *= factor.fraction;
+        }
+        let cross = through * self.inside_inverse;
+        (self.inside_inverse, outside + through * cross, cross)
+    }
+
+    /// With both zones at the common origin, stored heat and solar gains
+    /// still contribute to the outside face. Leave the saved offsets intact.
+    pub(crate) fn outside_offset(&self) -> f64 {
+        let mut value = self.inside_offset;
+        for (offset, factor) in self.scratch.iter().zip(&self.factors).rev() {
+            value = offset + factor.fraction * value;
+        }
+        self.outside_offset + self.outside_factor.fraction * value
+    }
+
+    pub(crate) fn set_massless_area(&mut self, area: f64) {
+        debug_assert!(self.temperatures.is_empty());
+        self.area = area;
+    }
+
+    pub(crate) fn temperatures_c(&self) -> &[f64] {
         &self.temperatures
     }
 
     // Eliminate cells from outside in, leaving one load per room node.
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         &mut self,
         input: SurfaceInput,
-        old_air: f64,
-        transmitted_w: f64,
+        origin: f64,
+        admitted_solar_w: f64,
+        other_solar_w: f64,
     ) -> (f64, f64) {
         let absorbed = self.absorptance * input.irradiance_w_per_m2;
         let (outside_solar, inside_solar) = if self.temperatures.is_empty() {
             (0.5 * absorbed, 0.5 * absorbed)
         } else {
-            (absorbed, transmitted_w * self.solar_share / self.area)
+            (
+                absorbed + other_solar_w / self.area,
+                admitted_solar_w * self.solar_share / self.area,
+            )
         };
         self.next.outside_solar_w = self.area * outside_solar;
         self.next.inside_solar_w = self.area * inside_solar;
 
-        let mut flux = self.outside.convection_w_per_m2_k * (input.outside_air_c - old_air)
-            + self.outside.radiation_w_per_m2_k * (input.outside_radiant_c - old_air)
+        let mut flux = self.outside.convection_w_per_m2_k * (input.outside_air_c - origin)
+            + self.outside.radiation_w_per_m2_k * (input.outside_radiant_c - origin)
             + outside_solar;
         self.outside_offset = flux * self.outside_factor.inverse;
         flux *= self.outside_factor.fraction;
@@ -341,7 +372,7 @@ impl Layer {
             .zip(&self.temperatures)
             .zip(&self.factors)
         {
-            flux += self.storage_rate * (old - old_air);
+            flux += self.storage_rate * (old - origin);
             *offset = flux * factor.inverse;
             flux *= factor.fraction;
         }
@@ -353,16 +384,17 @@ impl Layer {
         )
     }
 
-    pub(super) fn finish(
+    pub(crate) fn finish(
         &mut self,
         input: SurfaceInput,
-        old_air: f64,
-        solution: &Solution,
+        origin: f64,
+        air_delta: f64,
+        radiant_delta: f64,
     ) -> Result<&SurfaceStep, RoomError> {
         let hc = self.inside.convection_w_per_m2_k;
         let hr = self.inside.radiation_w_per_m2_k;
-        let inside = self.inside_offset
-            + (hc * solution.air_delta + hr * solution.radiant_delta) * self.inside_inverse;
+        let inside =
+            self.inside_offset + (hc * air_delta + hr * radiant_delta) * self.inside_inverse;
         let mut relative = inside;
         let mut total_change_k = 0.0;
         for ((value, &old), factor) in self
@@ -373,7 +405,7 @@ impl Layer {
             .rev()
         {
             relative = *value + factor.fraction * relative;
-            *value = old_air + relative;
+            *value = origin + relative;
             if *value < ABSOLUTE_ZERO_C {
                 return Err(RoomError::NumericalRange);
             }
@@ -382,8 +414,8 @@ impl Layer {
         let outside = self.outside_offset + self.outside_factor.fraction * relative;
 
         let step = &mut self.next;
-        step.inside_c = old_air + inside;
-        step.outside_c = old_air + outside;
+        step.inside_c = origin + inside;
+        step.outside_c = origin + outside;
         // For massless glass the opposite face replaces the adjacent cell.
         let inner = self.scratch.last().copied().unwrap_or(step.outside_c);
         let outer = self.scratch.first().copied().unwrap_or(step.inside_c);
@@ -394,14 +426,14 @@ impl Layer {
         step.outside_radiation_w = self.area
             * self.outside.radiation_w_per_m2_k
             * (input.outside_radiant_c - step.outside_c);
-        step.inside_convection_w = self.area * hc * (inside - solution.air_delta);
-        step.inside_radiation_w = self.area * hr * (inside - solution.radiant_delta);
+        step.inside_convection_w = self.area * hc * (inside - air_delta);
+        step.inside_radiation_w = self.area * hr * (inside - radiant_delta);
         step.storage_change_j = self.area * self.cell_capacity * total_change_k;
         step.validate()?;
         Ok(step)
     }
 
-    pub(super) fn commit(&mut self) -> SurfaceStep {
+    pub(crate) fn commit(&mut self) -> SurfaceStep {
         mem::swap(&mut self.temperatures, &mut self.scratch);
         self.next
     }

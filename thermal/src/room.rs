@@ -1,7 +1,7 @@
 //! A well-mixed room with fixed steps and sensible heat exchange.
 //! Temperatures must be finite and at least −273.15 °C.
 
-mod surface;
+pub(crate) mod surface;
 
 use crate::ABSOLUTE_ZERO_C;
 use std::fmt;
@@ -73,26 +73,26 @@ impl fmt::Display for RoomError {
 
 impl std::error::Error for RoomError {}
 
-fn require(valid: bool, field: &'static str) -> Result<(), RoomError> {
+pub(crate) fn require(valid: bool, field: &'static str) -> Result<(), RoomError> {
     if !valid {
         return Err(RoomError::InvalidInput(field));
     }
     Ok(())
 }
 
-fn temperature(value: f64, field: &'static str) -> Result<(), RoomError> {
+pub(crate) fn temperature(value: f64, field: &'static str) -> Result<(), RoomError> {
     require(value.is_finite() && value >= ABSOLUTE_ZERO_C, field)
 }
 
-fn positive(value: f64, field: &'static str) -> Result<(), RoomError> {
+pub(crate) fn positive(value: f64, field: &'static str) -> Result<(), RoomError> {
     require(value.is_normal() && value > 0.0, field)
 }
 
-fn nonnegative(value: f64, field: &'static str) -> Result<(), RoomError> {
+pub(crate) fn nonnegative(value: f64, field: &'static str) -> Result<(), RoomError> {
     require(value == 0.0 || (value.is_normal() && value > 0.0), field)
 }
 
-fn coefficient(value: f64) -> Result<f64, RoomError> {
+pub(crate) fn coefficient(value: f64) -> Result<f64, RoomError> {
     if !value.is_normal() || value < 0.0 {
         return Err(RoomError::NumericalRange);
     }
@@ -167,7 +167,11 @@ impl Room {
         let mut coupling = Coupling::default();
         let mut layers = Vec::with_capacity(surfaces.len());
         for &surface in surfaces {
-            layers.push(Layer::new(surface, config.step_s, &mut coupling)?);
+            let (layer, conductance) = Layer::new(surface, config.step_s)?;
+            layers.push(layer);
+            coupling.air += conductance.air;
+            coupling.radiant += conductance.radiant;
+            coupling.between += conductance.between;
         }
         let total_weight: f64 = layers.iter().map(|layer| layer.solar_share).sum();
         let total_conductance = air_rate + coupling.air + coupling.radiant + coupling.between;
@@ -267,7 +271,7 @@ impl Room {
             input.internal_gain_w + ventilation_w_per_k * (input.outdoor_air_c - self.air_c);
         let mut radiant_load_w = 0.0;
         for (layer, &boundary) in self.layers.iter_mut().zip(surfaces) {
-            let (air, radiant) = layer.prepare(boundary, self.air_c, transmitted_solar_w);
+            let (air, radiant) = layer.prepare(boundary, self.air_c, transmitted_solar_w, 0.0);
             air_load_w += air;
             radiant_load_w += radiant;
         }
@@ -284,7 +288,12 @@ impl Room {
         let mut storage_change_j = self.air_capacity_j_per_k * (air_c - self.air_c);
         let mut net_w = input.internal_gain_w + ventilation_w - solution.cooling_w;
         for (layer, &boundary) in self.layers.iter_mut().zip(surfaces) {
-            let surface = layer.finish(boundary, self.air_c, &solution)?;
+            let surface = layer.finish(
+                boundary,
+                self.air_c,
+                solution.air_delta,
+                solution.radiant_delta,
+            )?;
             storage_change_j += surface.storage_change_j;
             net_w += surface.external_input_w();
         }
