@@ -594,7 +594,8 @@
 }
 
 @media (forced-colors: active) {
-  .views [aria-pressed='true'] {
+  .views [aria-pressed='true'],
+  .flow-toggle[aria-pressed='true'] {
     border: 2px solid Highlight;
   }
   .timeline,
@@ -607,7 +608,9 @@
   container-type: size;
 }
 
-canvas:focus-visible:not([aria-busy='true']) + .air-probe:not([data-probe]) .probe-help {
+canvas:focus-visible[aria-describedby='probe-help']:not([aria-busy='true'])
+  + .air-probe:not([data-probe])
+  .probe-help {
   display: block;
 }
 
@@ -672,6 +675,51 @@ canvas:focus-visible:not([aria-busy='true']) + .air-probe:not([data-probe]) .pro
 .air-probe:not([data-probe='pin']) .inspect-arrow,
 .air-probe:not([data-probe='pin']) .probe-tip button + button,
 .air-probe:not([data-probe='keyboard']) .probe-keys,
-.air-probe[data-empty] .probe-tip :is(i, small, strong) {
+.air-probe[data-no-heat] .probe-tip :is(i, small, strong) {
   display: none;
+}
+
+@media (width >= 80rem) and (height >= 44rem) {
+  .temperatures:has(.flow-toggle) {
+    top: 7rem;
+  }
+
+  .flow-toggle + .all-rooms {
+    margin-top: 0.25rem;
+  }
+}
+
+@media (width < 64rem), (height < 44rem) {
+  .flow-toggle {
+    justify-content: center;
+    width: 5.5rem;
+    padding-inline: 0.25rem;
+    text-align: center;
+  }
+
+  .wind-example,
+  .flow-toggle svg {
+    display: none;
+  }
+}
+
+@media (width < 43rem) {
+  .temperatures:has(.flow-toggle) .warmest {
+    display: none;
+  }
+}
+
+@media (width < 22rem) {
+  .temperatures:has(.flow-toggle) .heat-toggle {
+    padding-inline: 0.375rem;
+  }
+}
+
+.probe-reading:has(.probe-wind:not(:empty)) {
+  min-width: 14.875rem;
+  padding-block: 0.375rem 1.5rem;
+}
+
+.probe-reading:has(.probe-wind:not(:empty)) .inspect-arrow {
+  margin-left: auto;
 }

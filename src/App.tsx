@@ -9,6 +9,7 @@ import RoomDetails from './components/RoomDetails.tsx';
 import Temperatures from './components/Temperatures.tsx';
 import { SectionControl, ViewControls } from './components/ViewControls.tsx';
 import type { RoomId } from './rooms.ts';
+import { useAirflow } from './simulation/useAirflow.ts';
 import { useSimulation } from './simulation/useSimulation.ts';
 import type { CameraState } from './viewer/camera.ts';
 import { lightingAt } from './viewer/lighting.ts';
@@ -28,6 +29,14 @@ export default function App() {
   const simulation = useSimulation(view !== null);
   const { snapshot, status, playback } = simulation;
   const plan = mode === 'ground' || mode === 'upper';
+  const effectiveOpen = snapshot?.interval?.open ?? false;
+  const airflow = useAirflow(
+    mode !== 'exterior' && !!snapshot,
+    effectiveOpen,
+    simulation.open,
+    !!playback.pending,
+  );
+  const mountProbe = plan && (showTemperatures || airflow.visible) && !!snapshot;
   const field = plan && showTemperatures && snapshot ? snapshot.field : null;
   const ventilation = simulation.open ? 'open' : 'closed';
   const minute = playback.minute + playback.second / 60;
@@ -84,6 +93,11 @@ export default function App() {
   useLayoutEffect(() => {
     view?.setConditions(lighting, field);
   }, [view, lighting, field]);
+
+  useLayoutEffect(() => {
+    // Hiding airflow must also refresh pins when a seek already hid the field.
+    view?.setFlow(airflow.field, effectiveOpen, playback.playing);
+  }, [view, airflow.field, airflow.visible, effectiveOpen, playback.playing]);
 
   useLayoutEffect(() => {
     view?.setView(mode, sectionX);
@@ -148,6 +162,7 @@ export default function App() {
         <Temperatures
           snapshot={snapshot}
           visible={showTemperatures}
+          airflow={airflow}
           mode={mode}
           sectionX={sectionX}
           onToggle={() => setShowTemperatures((visible) => !visible)}
@@ -161,6 +176,7 @@ export default function App() {
           open={simulation.open}
           ac={simulation.ac}
           selection={inspection}
+          airflow={airflow.field}
           onSelect={setInspection}
           onFloor={showFloor}
         />
@@ -180,14 +196,17 @@ export default function App() {
             aria-label={
               mode === 'exterior'
                 ? 'Courtyard House with a pool and garden'
-                : field
-                  ? `Courtyard House, ${mode} plan. Enter to explore local air. Arrows to move, Enter for room details, Escape to return to pan.`
-                  : `Courtyard House, ${mode} view. Zoom and use arrow keys to pan.`
+                : `Courtyard House, ${mode} ${plan ? 'plan' : 'view'}. Zoom and use arrow keys to pan.`
             }
           />
         )}
-        {field && view && !inspection && (
-          <AirProbe key={mode} view={view} onInspect={setInspection} />
+        {mountProbe && view && !inspection && (
+          <AirProbe
+            key={mode}
+            view={view}
+            airflowVisible={airflow.visible}
+            onInspect={setInspection}
+          />
         )}
         {showTemperatures && mode === 'section' && view && snapshot && (
           <AirMarkers view={view} rooms={snapshot.rooms} onInspect={setInspection} />

@@ -10,6 +10,27 @@ export const roomNames = {
   'cy-r09': 'Landing',
 };
 
+// Separate openings in one room can carry air in opposite directions.
+export const exteriorOpeningNames: Record<string, string> = {
+  'cy-d01': 'Entrance door',
+  'cy-d08': 'Pool slider',
+  'cy-d09': 'Balcony door',
+  'cy-d10': 'Terrace door',
+  'cy-w01': 'Fixed south pane',
+  'cy-w02': 'Fixed east pane',
+  'cy-w03': 'North window',
+  'cy-w04': 'East window',
+  'cy-w05': 'West window',
+  'cy-w06': 'North window',
+  'cy-w07': 'Fixed north pane',
+  'cy-w08': 'Fixed north pane',
+  'cy-w09': 'West window',
+  'cy-w10': 'Fixed west pane',
+  'cy-w11': 'North window',
+  'cy-w12': 'Fixed rooflight',
+  'cy-w13': 'High north window',
+};
+
 export type RoomId = keyof typeof roomNames;
 
 export function isRoomId(id: string): id is RoomId {

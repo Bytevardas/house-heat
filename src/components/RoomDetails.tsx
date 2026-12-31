@@ -1,8 +1,18 @@
 import { useLayoutEffect, useRef } from 'react';
 import { clockAt } from '../simulation/timeline.ts';
 import { formatTime } from '../day.ts';
-import { floorOf, formatEnergy, formatPower, formatC, roomNames, type RoomId } from '../rooms.ts';
+import {
+  exteriorOpeningNames,
+  floorOf,
+  formatEnergy,
+  formatPower,
+  formatC,
+  isRoomId,
+  roomNames,
+  type RoomId,
+} from '../rooms.ts';
 import type { RoomReading, Snapshot, SurfaceReading } from '../simulation/solver.ts';
+import type { FlowField } from '../viewer/flowField.ts';
 import type { HouseView } from '../viewer/scene.ts';
 import { AirDot } from './Temperatures.tsx';
 
@@ -10,6 +20,7 @@ interface DetailsProps {
   open: boolean;
   ac: boolean;
   snapshot: Snapshot;
+  airflow: FlowField | null;
   selection: RoomId | 'all';
   onSelect: (id: RoomId | 'all' | null) => void;
   onFloor: (mode: HouseView) => void;
@@ -88,6 +99,51 @@ function RoomSurfaces({ room, surfaces }: { room: RoomReading; surfaces: Surface
   );
 }
 
+function OpeningRates({ field, room, open }: { field: FlowField; room: RoomId; open: boolean }) {
+  const openings = field.openings.filter((o) => o.room === room || o.other === room);
+  function rate(value: number) {
+    if (!open || value === 0) return 0;
+    return value < 0.5 ? '<1' : Math.round(value);
+  }
+
+  return (
+    <table className="mt-4 w-full text-left text-xs">
+      <caption className="pb-2 text-left text-base font-semibold">
+        Wind example · {open ? 'Open' : 'Sealed'}
+      </caption>
+      <thead>
+        <tr className="text-muted">
+          <th scope="col">Connection</th>
+          <th scope="col" className="text-right">
+            In · L/s
+          </th>
+          <th scope="col" className="text-right">
+            Out · L/s
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {openings.map(({ id, room: first, other, inflowLs, outflowLs }) => {
+          const forward = first === room;
+          const neighbour = forward ? other : first;
+          const name = isRoomId(neighbour)
+            ? roomNames[neighbour]
+            : (exteriorOpeningNames[id] ?? 'Outside');
+          return (
+            <tr key={id} className="border-t border-ink/10">
+              <th scope="row" className="py-2 font-medium">
+                {name} <span className="text-muted">{id}</span>
+              </th>
+              <td className="text-right">{rate(forward ? inflowLs : outflowLs)}</td>
+              <td className="text-right">{rate(forward ? outflowLs : inflowLs)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 function Cooling({ room }: { room: RoomReading }) {
   if (!room.capacityW) return 'No unit';
   if (room.coolingW === null) return '—';
@@ -96,6 +152,7 @@ function Cooling({ room }: { room: RoomReading }) {
 
 export default function RoomDetails({
   snapshot,
+  airflow,
   open,
   ac,
   selection,
@@ -176,6 +233,28 @@ export default function RoomDetails({
           ? `Last 10 s · ${interval.open ? 'Open' : 'Closed'} · AC ${interval.ac ? 'on' : 'off'}`
           : 'Initial state · no completed interval'}
       </p>
+      {airflow && (
+        <details className="mb-3 rounded-xl bg-[#eef4f1] px-3 text-xs leading-relaxed">
+          <summary className="cursor-pointer py-3 font-semibold">
+            Example wind · 2 m/s from ENE
+            <span className="block font-normal">Heat uses separate exchange and mixing.</span>
+          </summary>
+          <p className="pb-2">
+            Steady pressures represent wind at 6 m. Closing seals the house. The calculation omits
+            leakage, buoyancy, AC jets and turbulence. Speeds near sharp corners can be exaggerated.
+          </p>
+          <p className="pb-2">
+            The lines project 3D streamlines onto each floor or the first 20 cm behind the section.
+            Gaps can mean air leaves the slice. Highlights use real seconds during playback at every
+            day speed. Arrows point downstream.
+          </p>
+          <p className="pb-3">
+            Probes read full speed at 1.80 m above the ground floor or 2.07 m above the upper floor.
+            Angles show tilt from horizontal. AC affects temperature only. Opening rates below count
+            each direction separately.
+          </p>
+        </details>
+      )}
       {room ? (
         <>
           <p>
@@ -203,6 +282,7 @@ export default function RoomDetails({
               View {floorOf(room.id)} floor ↗
             </button>
           </div>
+          {airflow && <OpeningRates field={airflow} room={room.id} open={open} />}
           <RoomSurfaces room={room} surfaces={surfaces} />
         </>
       ) : (

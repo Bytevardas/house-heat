@@ -9,6 +9,7 @@ import {
   roomNames,
   type RoomId,
 } from '../rooms.ts';
+import type { useAirflow } from '../simulation/useAirflow.ts';
 import type { RoomReading, Snapshot } from '../simulation/solver.ts';
 import { sectionAnchors } from '../viewer/roomAnchors.ts';
 import type { HouseView } from '../viewer/scene.ts';
@@ -18,6 +19,7 @@ interface TemperatureProps {
   mode: HouseView;
   sectionX: number;
   visible: boolean;
+  airflow: ReturnType<typeof useAirflow>;
   onToggle: () => void;
   onInspect: (id: RoomId | 'all') => void;
   onFloor: (mode: HouseView) => void;
@@ -37,6 +39,7 @@ export default function Temperatures({
   mode,
   sectionX,
   visible,
+  airflow,
   onToggle,
   onInspect,
   onFloor,
@@ -58,9 +61,19 @@ export default function Temperatures({
       : 'Inspect surfaces';
   const toggle = visible ? 'Hide temperatures' : 'Show temperatures';
 
+  const wind = {
+    hidden: '',
+    loading: 'Loading…',
+    failed: 'Off/on to retry',
+    seeking: 'Seeking…',
+    pending: 'Play to apply',
+    sealed: 'Still · sealed',
+    open: 'From ENE',
+  }[airflow.status];
+
   return (
     <aside
-      aria-label="Temperatures"
+      aria-label={exterior ? 'Temperatures' : 'Temperatures and airflow'}
       className="temperatures z-10 rounded-2xl bg-white/95 text-sm text-ink shadow-panel tabular-nums"
     >
       <button
@@ -140,28 +153,68 @@ export default function Temperatures({
               'No completed interval'
             )}
           </div>
-          <button
-            type="button"
-            className="all-rooms flex min-h-11 items-center justify-between gap-1 rounded-xl bg-ink/5 px-3 font-semibold hover:bg-ink/10"
-            onClick={() => onInspect('all')}
-            aria-label="Rooms and surfaces"
-            aria-haspopup="dialog"
-          >
-            <span>
-              Rooms<span> &amp; surfaces</span>
-            </span>
-            <svg
-              className="size-4 fill-none stroke-current"
-              viewBox="0 0 24 24"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M9 5l7 7-7 7" />
-            </svg>
-          </button>
         </>
+      )}
+      {!exterior && (
+        <button
+          type="button"
+          className="flow-toggle flex min-h-11 items-center justify-between gap-2 rounded-xl px-3 text-left font-semibold hover:bg-ink/5 aria-pressed:bg-ink aria-pressed:text-white"
+          aria-pressed={airflow.visible}
+          aria-label="Airflow"
+          aria-describedby="wind-state wind-context"
+          title="Example wind from ENE at 2 m/s. Heat uses separate mixing. See Rooms for details."
+          onClick={airflow.toggle}
+        >
+          <span>
+            Airflow
+            {airflow.visible && (
+              <span className="wind-example text-xs font-medium"> · Example</span>
+            )}
+            <small
+              id="wind-state"
+              role="status"
+              className="block text-[11px] leading-tight font-medium"
+            >
+              {wind}
+            </small>
+          </span>
+          <span id="wind-context" className="sr-only">
+            Example wind at 2 m/s from ENE. Heat uses separate mixing. See Rooms for details.
+          </span>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className="size-5 fill-none stroke-current"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M3 7h15m-4-4 4 4-4 4M3 13h6q4 0 6 3h6m-3-3 3 3-3 3M3 19h6" />
+          </svg>
+        </button>
+      )}
+      {(visible || airflow.visible) && (
+        <button
+          type="button"
+          className="all-rooms flex min-h-11 items-center justify-between gap-1 rounded-xl bg-ink/5 px-3 font-semibold hover:bg-ink/10"
+          onClick={() => onInspect('all')}
+          aria-label="Rooms and surfaces"
+          aria-haspopup="dialog"
+        >
+          <span>
+            Rooms<span> &amp; surfaces</span>
+          </span>
+          <svg
+            className="size-4 fill-none stroke-current"
+            viewBox="0 0 24 24"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
       )}
     </aside>
   );

@@ -2,6 +2,8 @@ import { MathUtils, PCFSoftShadowMap, Scene, sRGBEncoding, WebGLRenderer } from 
 import type { AirField } from '../simulation/solver.ts';
 import { createAirMap, type AirSample } from './airMap.ts';
 import { createCameras, type CameraState } from './camera.ts';
+import { probeHeight, sampleFlow, type FlowField, type FlowSample } from './flowField.ts';
+import { createFlowLines } from './flowLines.ts';
 import { readHouse } from './house.ts';
 import { createLighting, type Lighting } from './lighting.ts';
 import { positionAirMarkers } from './roomAnchors.ts';
@@ -20,7 +22,9 @@ export interface PlanFrame {
   scale: number;
   east: number;
   north: number;
-  sample: AirSample;
+  sample: AirSample | null;
+  flow: ((east: number, north: number) => FlowSample | null) | null;
+  flowHeightM: number;
 }
 
 type PlanObserver = (frame: PlanFrame | null) => void;
@@ -30,6 +34,7 @@ export interface View {
   observePlan: (listener: PlanObserver) => () => void;
   setView: (mode: HouseView, sectionX: number) => void;
   setConditions: (lighting: Lighting, field: AirField | null) => void;
+  setFlow: (flow: FlowField | null, open: boolean, playing: boolean) => void;
   setVentilation: (target: Ventilation) => void;
   attachAirMarkers: (layer: HTMLElement | null) => () => void;
   zoom: (factor: number) => void;
@@ -67,7 +72,12 @@ export async function createView(
   const storeys = createStoreyDisplay(house.storeys);
   const section = createSection(house.materials);
   const airMap = createAirMap();
-  scene.add(house.site, section.cap, storeys.stairEdges, airMap.mesh);
+  const lines = createFlowLines();
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  scene.add(house.site, section.cap, storeys.stairEdges, airMap.mesh, lines.mesh);
+  let airflow: FlowField | null = null;
+  let flowOpen = false;
+  let playing = false;
   let field: AirField | null = null;
   let planFrame: PlanFrame | null = null;
   let observerPlan: PlanObserver | null = null;
@@ -135,17 +145,26 @@ export async function createView(
       if (phase !== stop) requestDraw();
     }
     const camera = cameras.camera;
-    if (field && (mode === 'ground' || mode === 'upper')) {
+    const scale = (canvas.clientWidth * camera.zoom) / (camera.right - camera.left);
+    // Keep an endpoint field off screen until every leaf has reached it.
+    const shown = phase === stop && stop === Number(flowOpen) ? airflow : null;
+    const slice = mode === 'ground' || mode === 'upper' ? mode : cutX;
+    lines.update(flowOpen ? shown : null, slice, canvas, scale, playing && !reduced.matches, now);
+    airMap.mesh.visible = false;
+    if ((field || shown) && (mode === 'ground' || mode === 'upper')) {
+      const z = probeHeight[mode];
+      const open = flowOpen;
       planFrame = {
         width: canvas.clientWidth,
         height: canvas.clientHeight,
-        scale: (canvas.clientWidth * camera.zoom) / (camera.right - camera.left),
+        scale,
         east: camera.position.x,
         north: -camera.position.z,
-        sample: airMap.update(mode, field),
+        sample: field ? airMap.update(mode, field) : null,
+        flow: shown ? (east, north) => sampleFlow(shown, open, [east, north, z]) : null,
+        flowHeightM: z - (mode === 'ground' ? 0.46 : 3.59),
       };
     } else {
-      airMap.mesh.visible = false;
       planFrame = null;
     }
     section.beforeRender(renderer);
@@ -212,6 +231,13 @@ export async function createView(
     requestDraw();
   }
 
+  function setFlow(next: FlowField | null, open: boolean, animate: boolean) {
+    airflow = next;
+    flowOpen = open;
+    playing = animate;
+    requestDraw();
+  }
+
   function suspend() {
     // Three skips rendering while the context is lost. No overlay can
     // reference the old projection until a new frame has been drawn.
@@ -226,6 +252,7 @@ export async function createView(
     lighting.refreshShadows();
     requestDraw();
   }
+  reduced.addEventListener('change', requestDraw);
   canvas.addEventListener('webglcontextlost', suspend);
   canvas.addEventListener('webglcontextrestored', restore);
 
@@ -234,6 +261,8 @@ export async function createView(
     disposed = true;
     markers = null;
     observerPlan = null;
+    reduced.removeEventListener('change', requestDraw);
+    lines.dispose();
     airMap.dispose();
     if (frame !== null) cancelAnimationFrame(frame);
     observer.disconnect();
@@ -259,6 +288,7 @@ export async function createView(
     },
     setView,
     setConditions,
+    setFlow,
     setVentilation,
     attachAirMarkers,
     zoom: cameras.zoom,

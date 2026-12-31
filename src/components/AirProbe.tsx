@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffectEvent, useLayoutEffect, useRef } from 'react';
 import { airColor, formatC, roomNames, type RoomId } from '../rooms.ts';
+import type { Point } from '../viewer/flowField.ts';
 import type { PlanFrame, View } from '../viewer/scene.ts';
 
 interface AirProbeProps {
   view: View;
+  airflowVisible: boolean;
   onInspect: (id: RoomId) => void;
 }
 
@@ -30,24 +32,39 @@ function planPoint(
   };
 }
 
-export default function AirProbe({ view, onInspect }: AirProbeProps) {
+function describeFlow([east, north, up]: Point) {
+  const horizontal = Math.hypot(east, north);
+  const speed = Math.hypot(horizontal, up);
+  if (speed === 0) return 'Still · 0 m/s';
+  const bearing = Math.round((Math.atan2(east, north) * 4) / Math.PI);
+  const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][(bearing + 8) % 8];
+  const tilt = Math.round((Math.atan2(up, horizontal) * 180) / Math.PI);
+  const heading = Math.abs(tilt) === 90 ? '' : ' to ' + compass;
+  const vertical = tilt === 0 ? '' : (tilt > 0 ? ' up ' : ' down ') + Math.abs(tilt) + '°';
+  return (speed < 0.01 ? '<0.01' : speed.toFixed(2)) + ' m/s' + heading + vertical;
+}
+
+export default function AirProbe({ view, airflowVisible, onInspect }: AirProbeProps) {
   const layer = useRef<HTMLDivElement>(null);
   const label = useRef<HTMLSpanElement>(null);
   const temperature = useRef<HTMLElement>(null);
+  const velocity = useRef<HTMLSpanElement>(null);
   const swatch = useRef<HTMLElement>(null);
   const announcement = useRef<HTMLSpanElement>(null);
   const inspect = useRef<HTMLButtonElement>(null);
   const dismiss = useRef<HTMLButtonElement>(null);
+  const waitingForAirflow = useEffectEvent((frame: PlanFrame) => airflowVisible && !frame.flow);
 
   useLayoutEffect(() => {
     const host = layer.current;
     const name = label.current;
     const value = temperature.current;
+    const wind = velocity.current;
     const dot = swatch.current;
     const live = announcement.current;
     const details = inspect.current;
     const close = dismiss.current;
-    if (!host || !name || !value || !dot || !live || !details || !close) return;
+    if (!host || !name || !value || !wind || !dot || !live || !details || !close) return;
 
     const { canvas } = view;
     const controller = new AbortController();
@@ -71,17 +88,21 @@ export default function AirProbe({ view, onInspect }: AirProbeProps) {
 
     // Publish in the same draw as the field. Hover follows the pointer through
     // camera moves. Pins stay at their physical location while scrubbing.
-    const show = (announce = false) => {
+    const show = (source: 'frame' | 'pointer' | 'keyboard') => {
       if (!frame || !probe) return;
       const point = probe.kind === 'hover' ? planPoint(frame, canvas, probe) : probe;
       const x = 0.5 + ((point.east - frame.east) * frame.scale) / frame.width;
       const y = 0.5 - ((point.north - frame.north) * frame.scale) / frame.height;
       if (x < 0 || x > 1 || y < 0 || y > 1) return clear();
-      const reading = frame.sample(point.east, point.north);
-      room = reading?.id;
-      if (!reading && probe.kind !== 'keyboard') {
-        if (probe.kind === 'pin') return clear();
-        return hide();
+      const reading = frame.sample?.(point.east, point.north);
+      const flow = frame.flow?.(point.east, point.north);
+      room = reading?.id ?? flow?.id;
+      if (!room && probe.kind !== 'keyboard') {
+        if (probe.kind === 'hover') return hide();
+        // A doorway can have airflow but no heat-map column. Keep an existing
+        // pin through a seek or moving door, without accepting a new empty tap.
+        if (source === 'frame' && waitingForAirflow(frame)) return hide();
+        return clear();
       }
 
       host.dataset.probe = probe.kind;
@@ -93,18 +114,24 @@ export default function AirProbe({ view, onInspect }: AirProbeProps) {
       host.toggleAttribute('data-right', beside && placeRight);
       host.toggleAttribute('data-left', beside && !placeRight);
       host.toggleAttribute('data-below', y < 0.5 && y * frame.height < 95);
-      host.toggleAttribute('data-empty', !reading);
+      host.toggleAttribute('data-no-heat', !reading);
       host.style.setProperty('--x', x * 100 + 'cqw');
       host.style.setProperty('--y', y * 100 + 'cqh');
       canvas.style.cursor = probe.kind === 'keyboard' ? '' : 'crosshair';
       details.disabled = probe.kind !== 'pin';
-      const title = reading ? roomNames[reading.id] : 'No mapped air here';
+      const title = room ? roomNames[room] : 'No mapped air here';
       const text = reading ? formatC(reading.airC) + 'C' : '';
+      const speed = flow
+        ? describeFlow(flow.velocity) + ' at ' + frame.flowHeightM.toFixed(2) + ' m'
+        : frame.flow && reading
+          ? 'No air at probe height'
+          : '';
+      if (wind.textContent !== speed) wind.textContent = speed;
       if (name.textContent !== title) name.textContent = title;
       if (value.textContent !== text) value.textContent = text;
       dot.style.backgroundColor = reading ? airColor(reading.airC) : '';
       // Announce deliberate moves, never the playback frame stream.
-      if (announce) live.textContent = title + ' ' + text;
+      if (source === 'keyboard') live.textContent = [title, text, speed].join(' ');
     };
 
     const open = () => {
@@ -121,7 +148,7 @@ export default function AirProbe({ view, onInspect }: AirProbeProps) {
         if (probe?.kind === 'keyboard') return open();
         const { east, north } = probe?.kind === 'pin' ? probe : frame;
         probe = { kind: 'keyboard', east, north };
-        return show(true);
+        return show('keyboard');
       }
       const move = moves.get(event.key);
       if (!move || probe?.kind !== 'keyboard') return;
@@ -133,7 +160,7 @@ export default function AirProbe({ view, onInspect }: AirProbeProps) {
       if (Math.abs(east - frame.east) * frame.scale >= frame.width / 2) return;
       if (Math.abs(north - frame.north) * frame.scale >= frame.height / 2) return;
       probe = { kind: 'keyboard', east, north };
-      show(true);
+      show('keyboard');
     }
 
     // OrbitControls owns drag, pinch and pointer capture. A second contact,
@@ -159,7 +186,7 @@ export default function AirProbe({ view, onInspect }: AirProbeProps) {
       if (down || event.buttons || event.pointerType === 'touch') return;
       if (probe && probe.kind !== 'hover') return;
       probe = { kind: 'hover', clientX: event.clientX, clientY: event.clientY };
-      show();
+      show('pointer');
     }
 
     function pin(event: PointerEvent) {
@@ -167,12 +194,14 @@ export default function AirProbe({ view, onInspect }: AirProbeProps) {
       if (down?.pointerId !== event.pointerId || moved(event)) return cancel();
       down = null;
       probe = { kind: 'pin', ...planPoint(frame, canvas, event) };
-      show();
+      show('pointer');
     }
 
     const unsubscribe = view.observePlan((next) => {
+      if (next && !frame) canvas.setAttribute('aria-describedby', 'probe-help');
+      if (!next && frame) canvas.removeAttribute('aria-describedby');
       frame = next;
-      if (frame) return show();
+      if (frame) return show('frame');
       // Retain a pin's physical location across context loss, never its reading.
       down = null;
       if (probe?.kind !== 'pin') probe = null;
@@ -210,6 +239,7 @@ export default function AirProbe({ view, onInspect }: AirProbeProps) {
     return () => {
       unsubscribe();
       controller.abort();
+      canvas.removeAttribute('aria-describedby');
       canvas.style.cursor = '';
     };
   }, [view, onInspect]);
@@ -219,8 +249,15 @@ export default function AirProbe({ view, onInspect }: AirProbeProps) {
       className="air-probe pointer-events-none absolute inset-0 overflow-clip text-[13px] leading-tight font-medium whitespace-nowrap text-white"
       ref={layer}
     >
-      <span className="probe-help absolute bottom-1.5 left-1/2 hidden -translate-x-1/2 rounded-xl bg-ink px-3 py-2 text-xs">
-        Enter to explore local air · Arrows to pan
+      <span
+        id="probe-help"
+        className="probe-help absolute bottom-1.5 left-1/2 hidden -translate-x-1/2 rounded-xl bg-ink px-3 py-2 text-xs"
+      >
+        Enter to explore local air
+        <span aria-hidden="true"> · Arrows to pan</span>
+        <span className="sr-only">
+          . Arrows to move, Enter for room details, Escape to return to pan.
+        </span>
       </span>
       <span className="sr-only" aria-live="polite" ref={announcement} />
       <i
@@ -231,7 +268,7 @@ export default function AirProbe({ view, onInspect }: AirProbeProps) {
         <button
           ref={inspect}
           type="button"
-          className="flex min-h-12 items-center gap-2 rounded-2xl px-3 text-left"
+          className="probe-reading relative flex min-h-12 items-center gap-2 rounded-2xl px-3 text-left"
           aria-haspopup="dialog"
         >
           <i ref={swatch} className="size-3 rounded-full forced-color-adjust-none" />
@@ -240,6 +277,10 @@ export default function AirProbe({ view, onInspect }: AirProbeProps) {
             <small className="block text-[11px] text-[#c3d1ce]">Est. local air</small>
           </span>
           <strong ref={temperature} className="text-base font-semibold" />
+          <span
+            ref={velocity}
+            className="probe-wind absolute bottom-1.5 left-3 text-xs leading-tight text-[#bef2e6] empty:hidden"
+          />
           <span className="inspect-arrow text-lg text-[#c3d1ce]" aria-hidden="true">
             ›
           </span>
