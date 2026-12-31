@@ -1,5 +1,6 @@
 [package]
 name = "dayhouse-thermal"
 version = "0.1.0"
+default-run = "courtyard"
 edition = "2024"
 publish = false
