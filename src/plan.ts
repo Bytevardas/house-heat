@@ -45,3 +45,61 @@ export const plan: { storey: string; rooms: string[]; openings: Opening[] }[] = 
   },
   { storey: 'cy-roof', rooms: [], openings: [['cy-w12', 'fixed', 'cy-r07', 'outside']] },
 ];
+
+const riverPlan: typeof plan = [
+  { storey: 'rv-site', rooms: [], openings: [] },
+  {
+    storey: 'rv-ground',
+    rooms: ['rv-r01', 'rv-r02', 'rv-r03', 'rv-r04', 'rv-r05', 'rv-r06', 'rv-r07'],
+    openings: [
+      ['rv-d01', 'hinge', 'rv-r07', 'outside'],
+      ['rv-d02', 'hinge', 'rv-r01', 'outside'],
+      ['rv-d03', 'open', 'rv-r01', 'rv-r04'],
+      ['rv-d04', 'open', 'rv-r01', 'rv-r02'],
+      ['rv-d05', 'pocket', 'rv-r04', 'rv-r03', '-Y'],
+      ['rv-d06', 'pocket', 'rv-r04', 'rv-r05', '-Y'],
+      ['rv-d07', 'open', 'rv-r04', 'rv-r06'],
+      ['rv-d08', 'open', 'rv-r04', 'rv-r07'],
+      ['rv-w01', 'slider', 'rv-r07', 'outside', '+X'],
+      ['rv-w02', 'slider', 'rv-r07', 'outside', '+X'],
+      ['rv-w03', 'slider', 'rv-r02', 'outside', '+Y'],
+      ['rv-w04', 'slider', 'rv-r05', 'outside', '+Y'],
+      ['rv-w05', 'slider', 'rv-r06', 'outside', '+Y'],
+      ['rv-w06', 'slider', 'rv-r07', 'outside', '+Y'],
+      ['rv-w07', 'slider', 'rv-r01', 'outside', '+X'],
+      ['rv-w08', 'slider', 'rv-r02', 'outside', '+X'],
+      ['rv-w09', 'slider', 'rv-r01', 'outside', '+Y'],
+      ['rv-w10', 'slider', 'rv-r03', 'outside', '+Y'],
+      ['rv-w11', 'slider', 'rv-r07', 'outside', '+Y'],
+    ],
+  },
+  { storey: 'rv-roof', rooms: [], openings: [] },
+];
+
+export const houses = {
+  courtyard: {
+    id: 'courtyard',
+    name: 'Courtyard House',
+    description: 'Courtyard House with a pool and garden',
+    plan,
+    water: 'Pool water',
+    upper: true,
+    airflow: true,
+    cut: { min: -5.75, max: 5.7, initial: -1.41 },
+    planHeight: 1.8,
+  },
+  river: {
+    id: 'river',
+    name: 'River House',
+    description: 'River House on timber piles with a covered veranda and a canoe',
+    plan: riverPlan,
+    water: 'River water',
+    upper: false,
+    airflow: false,
+    cut: { min: -4.09, max: 4.09, initial: 0.05 },
+    planHeight: 3.52,
+  },
+} as const;
+
+export type HouseId = keyof typeof houses;
+export type House = (typeof houses)[HouseId];

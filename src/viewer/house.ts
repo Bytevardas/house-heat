@@ -1,8 +1,9 @@
 import { type BufferGeometry, DoubleSide, type Material, Mesh, MeshStandardMaterial } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { houses, type House } from '../plan.ts';
 import { prepareHouse } from './openings.ts';
 
-export async function readHouse(bytes: ArrayBuffer) {
+export async function readHouse(bytes: ArrayBuffer, design: House = houses.courtyard) {
   const { scene: site } = await new GLTFLoader().parseAsync(bytes, '');
   const geometries = new Set<BufferGeometry>();
   const materials = new Set<Material>();
@@ -40,11 +41,11 @@ export async function readHouse(bytes: ArrayBuffer) {
     }
 
     return {
-      ...prepareHouse(site),
+      ...prepareHouse(site, design),
       site,
       materials,
       glass: surface('Glazing'),
-      water: surface('Pool water'),
+      water: surface(design.water),
       dispose,
     };
   } catch (error) {

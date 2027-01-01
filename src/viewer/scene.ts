@@ -1,4 +1,5 @@
 import { MathUtils, PCFSoftShadowMap, Scene, sRGBEncoding, WebGLRenderer } from 'three';
+import { houses, type House } from '../plan.ts';
 import type { AirField } from '../simulation/solver.ts';
 import { createAirMap, type AirSample } from './airMap.ts';
 import { createCameras, type CameraState } from './camera.ts';
@@ -13,8 +14,7 @@ import { createStoreyDisplay } from './storeys.ts';
 export type Ventilation = 'closed' | 'open';
 export type HouseView = 'exterior' | 'ground' | 'upper' | 'section';
 
-// Metres east of the plot centre. Start on the lower stair flight.
-export const sectionRange = { min: -5.75, max: 5.7, initial: -1.41 };
+export const sectionRange = houses.courtyard.cut;
 
 export interface PlanFrame {
   width: number;
@@ -49,14 +49,17 @@ export async function createView(
   canvas: HTMLCanvasElement,
   onCameraChange: (camera: CameraState) => void,
   signal: AbortSignal,
+  design: House = houses.courtyard,
+  initiallyOpen = false,
 ): Promise<View | null> {
+  const sectionRange = design.cut;
   const options: WebGLContextAttributes = { alpha: true, antialias: true, stencil: true };
   const context = canvas.getContext('webgl2', options) ?? canvas.getContext('webgl', options);
   if (!context?.getContextAttributes()?.stencil) return null;
 
-  const response = await fetch('/courtyard.glb', { signal });
+  const response = await fetch(`/${design.id}.glb`, { signal });
   if (!response.ok) throw new Error(`Model request failed (${response.status})`);
-  const house = await readHouse(await response.arrayBuffer());
+  const house = await readHouse(await response.arrayBuffer(), design);
   if (signal.aborted) {
     house.dispose();
     signal.throwIfAborted();
@@ -81,11 +84,14 @@ export async function createView(
   let field: AirField | null = null;
   let planFrame: PlanFrame | null = null;
   let observerPlan: PlanObserver | null = null;
-  const lighting = createLighting(scene, house.glass, house.water, [
-    ...house.materials,
-    ...storeys.planMaterials,
-  ]);
-  const cameras = createCameras(canvas, cameraChanged);
+  const lighting = createLighting(
+    scene,
+    house.glass,
+    house.water,
+    [...house.materials, ...storeys.planMaterials],
+    design.id === 'river',
+  );
+  const cameras = createCameras(canvas, cameraChanged, design.id);
   let mode: HouseView = 'exterior';
   let cutX: number | null = null;
   let frame: number | null = null;
@@ -93,8 +99,9 @@ export async function createView(
   let resizePending = true;
   let markers: HTMLElement | null = null;
   let projectionChanged = true;
-  let stop = 0;
-  let phase = 0;
+  let stop = Number(initiallyOpen);
+  let phase = stop;
+  if (initiallyOpen) house.poseOpenings(phase);
   let startPhase = 0;
   let startedAt = 0;
 
@@ -178,6 +185,7 @@ export async function createView(
   }
 
   function setView(next: HouseView, sectionX: number) {
+    if (next === 'upper' && !design.upper) throw new RangeError('No upper floor');
     if (!Number.isFinite(sectionX)) throw new RangeError('Expected a finite section position');
     const position =
       next === 'section' ? MathUtils.clamp(sectionX, sectionRange.min, sectionRange.max) : null;
@@ -185,7 +193,7 @@ export async function createView(
     if (next !== mode) {
       mode = next;
       const interior = mode !== 'exterior';
-      const planHeight = mode === 'ground' ? 1.8 : mode === 'upper' ? 4.93 : null;
+      const planHeight = mode === 'ground' ? design.planHeight : mode === 'upper' ? 4.93 : null;
       renderer.localClippingEnabled = planHeight !== null;
       storeys.update(mode);
       section.setView(interior, planHeight);
@@ -232,6 +240,7 @@ export async function createView(
   }
 
   function setFlow(next: FlowField | null, open: boolean, animate: boolean) {
+    if (next && !design.airflow) throw new Error('No wind field for this house');
     airflow = next;
     flowOpen = open;
     playing = animate;

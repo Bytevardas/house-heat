@@ -17,7 +17,7 @@ export function createSection(materials: ReadonlySet<Material>) {
   const planPlanes = [horizontal];
 
   const cap = new Mesh(
-    new PlaneGeometry(16, 16),
+    new PlaneGeometry(26, 26),
     new MeshBasicMaterial({
       color: 0x263f3b,
       stencilWrite: true,

@@ -1,5 +1,6 @@
 import { MathUtils, MOUSE, OrthographicCamera, TOUCH, Vector3 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import type { HouseId } from '../plan.ts';
 import type { HouseView } from './scene.ts';
 
 export interface CameraState {
@@ -8,7 +9,7 @@ export interface CameraState {
   canZoomOut: boolean;
 }
 
-export function createCamera(mode: HouseView = 'exterior') {
+export function createCamera(mode: HouseView = 'exterior', house: HouseId = 'courtyard') {
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
   const target = new Vector3(0, 1.9, 0);
   camera.position.set(14, 16, 23);
@@ -27,6 +28,24 @@ export function createCamera(mode: HouseView = 'exterior') {
     frameWidth = 14;
     frameHeight = 9.5;
   }
+  if (house === 'river') {
+    if (mode === 'exterior') {
+      target.set(0, 2.45, 0);
+      camera.position.set(15, 15, 24);
+      frameWidth = 29;
+      frameHeight = 20;
+    } else if (mode === 'section') {
+      target.set(0, 3.42, 0.3);
+      camera.position.set(-30, target.y, target.z);
+      frameWidth = 24.5;
+      frameHeight = 9;
+    } else {
+      target.set(0, 0, 0.35);
+      camera.position.set(0, 30, target.z);
+      frameWidth = 10;
+      frameHeight = 15.5;
+    }
+  }
   camera.lookAt(target);
 
   function resize(width: number, height: number) {
@@ -41,9 +60,13 @@ export function createCamera(mode: HouseView = 'exterior') {
   return { camera, target, resize };
 }
 
-export function createCameras(canvas: HTMLCanvasElement, onChange: () => void) {
+export function createCameras(
+  canvas: HTMLCanvasElement,
+  onChange: () => void,
+  house: HouseId = 'courtyard',
+) {
   function setup(mode: HouseView) {
-    const { camera, target, resize } = createCamera(mode);
+    const { camera, target, resize } = createCamera(mode, house);
     const exterior = mode === 'exterior';
     const controls = new OrbitControls(camera, canvas);
     controls.target.copy(target);
@@ -72,6 +95,12 @@ export function createCameras(canvas: HTMLCanvasElement, onChange: () => void) {
       const span = 1 - 1 / camera.zoom;
       const limit = (value: number, centre: number, radius: number) =>
         MathUtils.clamp(value, centre - radius * span, centre + radius * span);
+      if (house === 'river') {
+        focus.z = limit(focus.z, target.z, mode === 'section' ? 11.5 : 7.35);
+        focus.y = limit(focus.y, target.y, 3.6);
+        focus.x = limit(focus.x, target.x, 4.25);
+        return;
+      }
       focus.z = limit(focus.z, target.z, 4);
       if (mode === 'section') {
         // The south terrace has a guard but no roof.

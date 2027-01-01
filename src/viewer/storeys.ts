@@ -52,6 +52,7 @@ export function createStoreyDisplay(storeys: ReadonlyMap<string, Object3D>) {
 
   for (const [id, root] of storeys) {
     // Both flights belong to Ground and must remain uncut in either plan.
+    if (id === 'rv-ground') continue;
     const stair = id === 'cy-ground';
     const group = stair ? root.children.find((child) => child.userData.roomId === 'cy-r06') : root;
     const replace = stair ? stairMaterial : shadowMaterial;
@@ -83,12 +84,13 @@ export function createStoreyDisplay(storeys: ReadonlyMap<string, Object3D>) {
 
   function update(mode: HouseView) {
     const plan = mode === 'ground' || mode === 'upper';
-    stairEdges.visible = plan;
+    stairEdges.visible = plan && storeys.has('cy-ground');
     for (const [id, changes] of overrides) {
       if (plan && id === 'cy-ground' && !stairEdges.geometry.hasAttribute('position')) {
         traceStair(changes);
       }
       const useAlternate =
+        ((id === 'rv-site' || id === 'rv-roof') && plan) ||
         (id === 'cy-site' && mode !== 'exterior') ||
         (id === 'cy-upper' && mode === 'ground') ||
         ((id === 'cy-roof' || id === 'cy-ground') && plan);

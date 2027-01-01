@@ -39,13 +39,20 @@ export function createLighting(
   glass: MeshStandardMaterial,
   water: MeshStandardMaterial,
   materials: Material[],
+  river = false,
 ) {
   const ambient = new AmbientLight();
   const fill = new DirectionalLight(0xccdaff);
   fill.position.set(1, 2, -1);
   fill.shadow.autoUpdate = false;
   fill.shadow.mapSize.set(1024, 1024);
-  Object.assign(fill.shadow.camera, { left: -8, right: 8, bottom: -8, top: 8, far: 20 });
+  Object.assign(fill.shadow.camera, {
+    left: -8,
+    right: 8,
+    bottom: river ? -9 : -8,
+    top: river ? 9 : 8,
+    far: 20,
+  });
   fill.shadow.normalBias = 0.008;
   fill.shadow.bias = -0.0002;
   const sun = new DirectionalLight();
@@ -53,11 +60,12 @@ export function createLighting(
   sun.shadow.autoUpdate = false;
   sun.shadow.needsUpdate = true;
   sun.shadow.mapSize.set(2048, 2048);
+  const extent = river ? 17 : 14;
   Object.assign(sun.shadow.camera, {
-    left: -14,
-    right: 14,
-    bottom: -14,
-    top: 14,
+    left: -extent,
+    right: extent,
+    bottom: -extent,
+    top: extent,
     near: 1,
     far: 60,
   });
@@ -137,7 +145,7 @@ export function createLighting(
     daylight = day;
     updateFill();
     glass.emissive.set(0xffb358).multiplyScalar(mapped ? 0 : 0.85 * (1 - day));
-    water.emissive.set(0x167c8c).multiplyScalar(mapped ? 0 : 1 - day);
+    water.emissive.set(0x167c8c).multiplyScalar(mapped ? 0 : (river ? 0.14 : 1) * (1 - day));
   }
 
   function dispose() {

@@ -23,7 +23,7 @@ export default function App() {
   const [viewer, setViewer] = useState<Viewer>({ status: 'loading' });
   const [camera, setCamera] = useState<CameraState>();
   const [mode, setMode] = useState<HouseView>('exterior');
-  const [sectionX, setSectionX] = useState(sectionRange.initial);
+  const [sectionX, setSectionX] = useState<number>(sectionRange.initial);
   const [showTemperatures, setShowTemperatures] = useState(true);
   const [inspection, setInspection] = useState<RoomId | 'all' | null>(null);
   const view = viewer.status === 'ready' ? viewer.view : null;

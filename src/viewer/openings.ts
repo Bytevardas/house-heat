@@ -1,5 +1,5 @@
 import { MathUtils, Mesh, type Object3D, Vector3 } from 'three';
-import { plan, type Track } from '../plan.ts';
+import { houses, type House, type Track } from '../plan.ts';
 
 const identities = ['storeyId', 'roomId', 'openingId', 'partId'] as const;
 
@@ -56,14 +56,22 @@ function isPositive(value: unknown): value is number {
 // already use Three.js axes, with north along -Z and up along +Y.
 const up = new Vector3(0, 1, 0);
 
+// Local GLB coordinates, east/up/south. The opening parents have identity transforms.
+const hinges: Record<string, { pivot: Vector3; degrees: number }> = {
+  'cy-d01-s1': { pivot: new Vector3(5.66, 0.464, 2.51), degrees: -90 },
+  'rv-d01-s1': { pivot: new Vector3(-0.525, 2.184, 5.35), degrees: 90 },
+  'rv-d02-s1': { pivot: new Vector3(-0.425, 2.184, -5.35), degrees: -90 },
+};
+
 function hinge(leaf: Object3D) {
   const { partId, axis, swingDeg, travelM } = leaf.userData;
-  if (axis !== 'Z' || swingDeg !== -90 || travelM !== undefined) {
-    throw new Error(`${partId}: expected inward swingDeg -90 about Z`);
+  const expected = hinges[partId];
+  if (!expected || axis !== 'Z' || swingDeg !== expected.degrees || travelM !== undefined) {
+    throw new Error(`${partId}: expected inward swingDeg about Z`);
   }
-  const pivotError = leaf.position.distanceTo(new Vector3(5.66, 0.464, 2.51));
+  const pivotError = leaf.position.distanceTo(expected.pivot);
   if (!Number.isFinite(pivotError) || pivotError > 0.001) {
-    throw new Error(`${partId}: hinge pivot is off the east jamb`);
+    throw new Error(`${partId}: hinge pivot is off the jamb`);
   }
   const angle = MathUtils.degToRad(swingDeg);
   const closed = leaf.quaternion.clone();
@@ -93,13 +101,15 @@ function slide(leaf: Object3D, width: number, track: Track) {
   };
 }
 
-export function prepareHouse(site: Object3D) {
+export function prepareHouse(site: Object3D, design: House = houses.courtyard) {
   const { take, carrier, nodes } = indexHouse(site);
   const storeys = new Map<string, Object3D>();
   const moves: ((amount: number) => void)[] = [];
 
-  for (const { storey, rooms, openings } of plan) {
+  for (const { storey, rooms, openings } of design.plan) {
     const root = take('storeyId', storey, site);
+    if (storey === 'rv-ground' && root.userData.houseId !== design.id)
+      throw new Error('Missing river house identity');
     storeys.set(storey, root);
     for (const room of rooms) take('roomId', room, root);
     for (const [id, kind, spaceA, spaceB, track] of openings) {
