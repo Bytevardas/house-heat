@@ -1,12 +1,14 @@
-//! Courtyard House. Fixed geometry, repeating weather and
+//! Preset house simulation. Fixed geometry, repeating weather and
 //! prescribed balanced exchange. Switches apply at the start of an interval.
 #[cfg(target_arch = "wasm32")]
 mod browser;
 pub mod geometry;
 pub mod history;
+pub mod river;
 mod samples;
 pub mod solar;
 pub mod spatial;
+mod survey;
 pub mod weather;
 
 use crate::network::{Balance, Boundary, Mixing, Network, Zone, ZoneInput};
@@ -14,9 +16,10 @@ use crate::room::{
     Construction, Cooling, Film, RoomError, RoomInput, Surface, SurfaceInput, nonnegative,
     positive, require,
 };
-use geometry::{FACES, Normal, OPENINGS, Plane, ZONES};
+use geometry::{Normal, Opening, Plane};
 use solar::{DAY_S, Daylight};
 use std::f64::consts::{PI, TAU};
+pub use survey::{Design, Survey};
 use weather::{Day, SunPath, Sunlight};
 
 /// Standard dry-air mass per m³, and sensible heat per kg dry air at 0.006 kg/kg.
@@ -101,8 +104,44 @@ impl Default for Options {
     }
 }
 
-fn indoor(id: &str) -> Option<usize> {
-    ZONES.iter().position(|z| z.id == id)
+// Timber battens, mechanical fixings and junctions are unresolved. Smear
+// only the two skins into the wall, preserving board storage and adding
+// 0.18 m² K/W for a closed, high-emissivity vertical air gap.
+fn material(design: Design, face: &geometry::Face) -> (f64, f64, f64, f64) {
+    let timber = (0.15, 600.0, 1340.0, 0.65);
+    let horizontal = matches!(face.plane.normal, Normal::Up | Normal::Down);
+    match design {
+        Design::Courtyard if horizontal => (1.6, 2000.0, 1000.0, 0.55),
+        Design::Courtyard => (0.72, 1800.0, 840.0, 0.55),
+        Design::River if face.room == river::ATTIC && horizontal => (55.0, 7800.0, 460.0, 0.30),
+        Design::River if horizontal || face.room == river::ATTIC => timber,
+        Design::River => {
+            let boards = if face.other == "outside" {
+                0.035
+            } else {
+                0.030
+            };
+            let (k, rho, c, absorptance) = timber;
+            (
+                face.thickness_m / (boards / k + 0.18),
+                rho * boards / face.thickness_m,
+                c,
+                absorptance,
+            )
+        }
+    }
+}
+
+// Screens reduce the prescribed open exchange, never the physical aperture.
+// This is a comparison assumption, not a discharge coefficient or wind model.
+fn exchange_area(design: Design, opening: Opening, open: bool) -> f64 {
+    let areas = if open { opening.open } else { opening.closed };
+    let factor = if design == Design::River && opening.kind == geometry::Kind::Slider {
+        0.65
+    } else {
+        1.0
+    };
+    factor * areas.free_m2
 }
 
 /// A net surface in network order. For massless elements `surface.area_m2`
@@ -124,18 +163,17 @@ impl Patch {
     }
 
     fn opaque(
+        design: Design,
         face: &geometry::Face,
         options: Options,
         path: Option<SunPath>,
     ) -> Result<Self, RoomError> {
-        let zone = indoor(face.room).ok_or(RoomError::InvalidInput("room"))?;
-        let other_zone = indoor(face.other);
-        let horizontal = matches!(face.plane.normal, Normal::Up | Normal::Down);
-        let (k, density, c) = if horizontal {
-            (1.6, 2000.0, 1000.0)
-        } else {
-            (0.72, 1800.0, 840.0)
-        };
+        let survey = design.survey();
+        let zone = survey
+            .indoor(face.room)
+            .ok_or(RoomError::InvalidInput("room"))?;
+        let other_zone = survey.indoor(face.other);
+        let (k, density, c, absorptance) = material(design, face);
         let ground = face.other == geometry::GROUND;
         let exposed = !ground && other_zone.is_none();
         let outside = if ground {
@@ -145,14 +183,25 @@ impl Patch {
         } else {
             INSIDE
         };
-        let cells = (face.thickness_m / options.cell_width_m).ceil();
+        // Thin board faces failed the cool-start refinement check at 5 mm.
+        // Keep the 0.6 mm steel, with negligible internal drop, as one cell.
+        let minimum = if design == Design::River
+            && !(face.room == river::ATTIC && face.plane.normal == Normal::Up)
+        {
+            8.0
+        } else {
+            1.0
+        };
+        let cells = (face.thickness_m / options.cell_width_m)
+            .ceil()
+            .max(minimum);
         require((1.0..=f64::from(u16::MAX)).contains(&cells), "cell width")?;
         let area = face.area_m2;
         let surface = Surface {
             area_m2: area,
             inside: INSIDE,
             outside,
-            solar_absorptance: if exposed { 0.55 } else { 0.0 },
+            solar_absorptance: if exposed { absorptance } else { 0.0 },
             construction: Construction::Opaque {
                 thickness_m: face.thickness_m,
                 conductivity_w_per_m_k: k * options.conductivity_factor,
@@ -177,15 +226,33 @@ impl Patch {
             ground,
             roof: exposed && face.plane.normal == Normal::Up,
             solar: exposed.then(|| {
-                Daylight::opaque(face, options.solar_interval_s, options.shade_strips, path)
+                Daylight::opaque(
+                    design,
+                    face,
+                    options.solar_interval_s,
+                    options.shade_strips,
+                    path,
+                )
             }),
         })
     }
 
-    fn add_opening(patches: &mut Vec<Self>, index: usize, zone: usize, tau: f64) {
-        let opening = OPENINGS[index];
+    fn add_opening(
+        patches: &mut Vec<Self>,
+        design: Design,
+        opening: Opening,
+        index: usize,
+        zone: usize,
+        tau: f64,
+    ) {
         let closed = opening.closed;
         let open = opening.open;
+        // 40 mm timber plate and stiles in the raised house.
+        let frame_resistance = if design == Design::River {
+            0.04 / 0.15
+        } else {
+            0.18
+        };
         let parts = [
             (
                 "glass",
@@ -201,7 +268,13 @@ impl Patch {
                 tau * tau,
                 0.18,
             ),
-            ("frame", [closed.frame_m2, open.frame_m2], 0.18, 0.0, 0.55),
+            (
+                "frame",
+                [closed.frame_m2, open.frame_m2],
+                frame_resistance,
+                0.0,
+                0.55,
+            ),
         ];
         for (part, areas, resistance, transmission, absorptance) in parts {
             let area = areas[0].max(areas[1]);
@@ -265,20 +338,22 @@ struct Inputs {
 impl Inputs {
     fn set_zone_inputs(
         &mut self,
+        survey: &Survey,
         outdoor: f64,
         wave: f64,
         ac: bool,
         capacity_factor: f64,
     ) -> Result<(), RoomError> {
-        for (input, zone) in self.zones.iter_mut().zip(ZONES) {
+        for (input, zone) in self.zones.iter_mut().zip(survey.zones) {
             let (gain, capacity) = match zone.id {
-                geometry::HALL | geometry::SHOWER => (10.0, 0.0),
-                geometry::KITCHEN => (80.0 + 320.0 * wave, 2000.0),
-                geometry::LIVING => (40.0 + 160.0 * wave, 3500.0),
-                geometry::WC | geometry::LANDING => (5.0, 0.0),
-                geometry::UTILITY => (40.0, 0.0),
-                geometry::STAIR => (0.0, 0.0),
-                geometry::BEDROOM => (140.0 * (1.0 - wave), 2000.0),
+                geometry::HALL | geometry::SHOWER | river::BATH => (10.0, 0.0),
+                geometry::KITCHEN | river::KITCHEN => (80.0 + 320.0 * wave, 2000.0),
+                geometry::LIVING | river::LIVING => (40.0 + 160.0 * wave, 3500.0),
+                geometry::WC | geometry::LANDING | river::PASSAGE => (5.0, 0.0),
+                geometry::UTILITY | river::LAUNDRY => (40.0, 0.0),
+                river::WORK => (15.0, 0.0),
+                geometry::STAIR | river::ATTIC => (0.0, 0.0),
+                geometry::BEDROOM | river::BEDROOM => (140.0 * (1.0 - wave), 2000.0),
                 _ => return Err(RoomError::InvalidInput("zone id")),
             };
             let cooling = if ac && capacity > 0.0 {
@@ -291,7 +366,11 @@ impl Inputs {
             };
             input.air = RoomInput {
                 outdoor_air_c: outdoor,
-                air_changes_per_hour: BACKGROUND_ACH,
+                air_changes_per_hour: if zone.id == river::ATTIC {
+                    5.0
+                } else {
+                    BACKGROUND_ACH
+                },
                 internal_gain_w: gain,
                 cooling,
             };
@@ -300,7 +379,7 @@ impl Inputs {
         Ok(())
     }
 
-    fn new(count: usize) -> Self {
+    fn new(survey: &Survey, count: usize) -> Self {
         let zone = ZoneInput {
             air: RoomInput {
                 outdoor_air_c: 0.0,
@@ -317,14 +396,15 @@ impl Inputs {
         };
         Self {
             open: false,
-            zones: vec![zone; ZONES.len()],
+            zones: vec![zone; survey.zones.len()],
             surfaces: vec![surface; count],
-            apertures: vec![0.0; OPENINGS.len()],
+            apertures: vec![0.0; survey.openings.len()],
         }
     }
 }
 
 pub struct House {
+    design: Design,
     sunlight: Option<Sunlight>,
     options: Options,
     network: Network,
@@ -342,7 +422,17 @@ impl House {
 
     /// Historical days bind a particular sun path to the shade tables.
     pub fn for_weather(options: Options, weather: Weather) -> Result<Self, RoomError> {
-        geometry::validate().map_err(RoomError::InvalidInput)?;
+        Self::for_design(Design::Courtyard, options, weather)
+    }
+
+    /// Build a uniform-start case. Use history::start_design for weather replay.
+    pub fn for_design(
+        design: Design,
+        options: Options,
+        weather: Weather,
+    ) -> Result<Self, RoomError> {
+        design.validate().map_err(RoomError::InvalidInput)?;
+        let survey = design.survey();
         positive(options.step_s, "step_s")?;
         positive(options.cell_width_m, "cell_width_m")?;
         positive(options.capacity_factor * 3500.0, "capacity_factor")?;
@@ -365,22 +455,26 @@ impl House {
             _ => None,
         };
         let path = sunlight.as_ref().map(|light| light.path);
-        let zones = ZONES
+        let zones = survey
+            .zones
             .iter()
             .map(|z| Zone {
                 volume_m3: z.volume_m3,
                 initial_air_c: options.initial_c,
             })
             .collect::<Vec<_>>();
-        let mut patches = FACES
+        let mut patches = survey
+            .faces
             .iter()
-            .map(|face| Patch::opaque(face, options, path))
+            .map(|face| Patch::opaque(design, face, options, path))
             .collect::<Result<Vec<_>, _>>()?;
         let mut mixing = Vec::new();
         let mut apertures = Vec::new();
-        for (index, opening) in OPENINGS.iter().enumerate() {
-            let zone = indoor(opening.room).ok_or(RoomError::InvalidInput("opening room"))?;
-            if let Some(other) = indoor(opening.other) {
+        for (index, opening) in survey.openings.iter().enumerate() {
+            let zone = survey
+                .indoor(opening.room)
+                .ok_or(RoomError::InvalidInput("opening room"))?;
+            if let Some(other) = survey.indoor(opening.other) {
                 let flow = options.mixing_m_per_s * opening.open.free_m2 * DENSITY_KG_PER_M3;
                 nonnegative(flow * SPECIFIC_HEAT_J_PER_KG_K, "mixing conductance")?;
                 mixing.push(Mixing {
@@ -394,11 +488,19 @@ impl House {
                 3600.0 * options.replacement_m_per_s * opening.open.free_m2,
                 "replacement flow",
             )?;
-            Patch::add_opening(&mut patches, index, zone, options.glass_transmittance);
+            Patch::add_opening(
+                &mut patches,
+                design,
+                *opening,
+                index,
+                zone,
+                options.glass_transmittance,
+            );
             apertures.push(Aperture {
                 index,
                 zone,
-                daylight: Daylight::new(
+                daylight: Daylight::opening(
+                    design,
                     opening.plane,
                     options.solar_interval_s,
                     options.shade_strips,
@@ -415,15 +517,20 @@ impl House {
             &boundaries,
         )?;
         Ok(Self {
+            design,
             options,
             sunlight,
             network,
             mixing,
             apertures,
-            current: Inputs::new(patches.len()),
-            next: Inputs::new(patches.len()),
+            current: Inputs::new(survey, patches.len()),
+            next: Inputs::new(survey, patches.len()),
             patches,
         })
+    }
+
+    pub fn design(&self) -> Design {
+        self.design
     }
 
     pub fn network(&self) -> &Network {
@@ -495,9 +602,16 @@ impl House {
             _ => weather.outdoor_c(hour),
         };
         let wave = (TAU * (hour - 12.0) / 24.0).cos().max(0.0);
+        let survey = self.design.survey();
         let next = &mut self.next;
         next.open = controls.open;
-        next.set_zone_inputs(outdoor, wave, controls.ac, self.options.capacity_factor)?;
+        next.set_zone_inputs(
+            survey,
+            outdoor,
+            wave,
+            controls.ac,
+            self.options.capacity_factor,
+        )?;
         let diffuse = matches!(weather, Weather::Diffuse);
         let pulse = if (7.0..17.0).contains(&hour) {
             240.0 * (PI * (hour - 7.0) / 10.0).sin().powi(2)
@@ -505,7 +619,7 @@ impl House {
             0.0
         };
         for a in &self.apertures {
-            let opening = OPENINGS[a.index];
+            let opening = survey.openings[a.index];
             let free = if controls.open {
                 opening.open.free_m2
             } else {
@@ -519,8 +633,10 @@ impl House {
             next.apertures[a.index] = incident;
             let input = &mut next.zones[a.zone];
             input.aperture_solar_w += free * incident;
-            input.air.air_changes_per_hour +=
-                3600.0 * self.options.replacement_m_per_s * free / ZONES[a.zone].volume_m3;
+            input.air.air_changes_per_hour += 3600.0
+                * self.options.replacement_m_per_s
+                * exchange_area(self.design, opening, controls.open)
+                / survey.zones[a.zone].volume_m3;
         }
         for (index, p) in self.patches.iter().enumerate() {
             if p.opening.is_some() {

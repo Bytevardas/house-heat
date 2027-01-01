@@ -5,7 +5,7 @@ default-run = "courtyard"
 edition = "2024"
 publish = false
 
-# The Wasm build script solves 104 full days on the host, even for cargo check.
+# The Wasm build script solves 112 full days on the host, even for cargo check.
 [profile.dev.build-override]
 opt-level = 3
 

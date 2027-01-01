@@ -1,4 +1,4 @@
-//! Courtyard House in metres. Coordinates are east, north, up.
+//! Physical house schedules in metres. Coordinates are east, north, up.
 //! Each shared assembly occurs once. Normals point away from `room`.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,10 +83,10 @@ pub(super) const SHOWER: &str = "cy-r08";
 pub(super) const LANDING: &str = "cy-r09";
 const TERRACE: &str = "cy-r10";
 const BALCONY: &str = "cy-r11";
-const OUTSIDE: &str = "outside";
+pub(super) const OUTSIDE: &str = "outside";
 pub(super) const GROUND: &str = "ground";
 
-const fn zone(id: &'static str, floor_m2: f64, volume_m3: f64) -> Zone {
+pub(super) const fn zone(id: &'static str, floor_m2: f64, volume_m3: f64) -> Zone {
     Zone {
         id,
         floor_m2,
@@ -113,7 +113,7 @@ use Normal::{Down, East, North, South, Up, West};
 
 // Span is east–west on N/S and horizontal planes, north–south on E/W.
 // Rise is vertical on walls and north–south on horizontal planes.
-const fn plane(normal: Normal, at: f64, span: [f64; 2], rise: [f64; 2]) -> Plane {
+pub(super) const fn plane(normal: Normal, at: f64, span: [f64; 2], rise: [f64; 2]) -> Plane {
     let [a, b] = span;
     let [c, d] = rise;
     let (min, max) = match normal {
@@ -136,7 +136,7 @@ impl Plane {
     }
 }
 
-const fn passage(
+pub(super) const fn passage(
     id: &'static str,
     room: &'static str,
     other: &'static str,
@@ -160,7 +160,7 @@ const fn passage(
     }
 }
 
-const fn assembly(
+pub(super) const fn assembly(
     id: &'static str,
     room: &'static str,
     other: &'static str,
@@ -196,7 +196,7 @@ const fn assembly(
     }
 }
 
-const fn face(
+pub(super) const fn face(
     id: &'static str,
     room: &'static str,
     other: &'static str,
@@ -332,7 +332,7 @@ mod survey {
 
 pub use survey::{FACES, OPENINGS};
 
-const fn shade(min: [f64; 3], max: [f64; 3]) -> Shade {
+pub(super) const fn shade(min: [f64; 3], max: [f64; 3]) -> Shade {
     Shade { min, max }
 }
 
@@ -393,7 +393,7 @@ pub const SHADES: &[Shade] = &[
 ];
 
 impl Plane {
-    fn axes(self) -> [usize; 3] {
+    pub(super) const fn axes(self) -> [usize; 3] {
         match self.normal {
             East | West => [0, 1, 2],
             North | South => [1, 0, 2],
@@ -485,7 +485,11 @@ impl Areas {
 /// The detailed checks against the physical plans and asset IDs run offline.
 pub fn validate() -> Result<(), &'static str> {
     validate_schedule(ZONES, FACES, OPENINGS)?;
-    for shade in SHADES {
+    check_shades(SHADES)
+}
+
+pub(super) fn check_shades(shades: &[Shade]) -> Result<(), &'static str> {
+    for shade in shades {
         if !(0..3).all(|i| {
             shade.min[i].is_finite() && shade.max[i].is_finite() && shade.max[i] > shade.min[i]
         }) {
@@ -512,7 +516,30 @@ pub(crate) fn validate_schedule(
     let expected = [
         HALL, KITCHEN, LIVING, WC, UTILITY, STAIR, BEDROOM, SHOWER, LANDING,
     ];
-    for (z, id) in zones.iter().zip(expected) {
+    check_inventory(
+        zones,
+        faces,
+        openings,
+        &expected,
+        &OPENING_IDS,
+        0,
+        zones.len(),
+    )
+}
+
+pub(super) fn check_inventory(
+    zones: &[Zone],
+    faces: &[Face],
+    openings: &[Opening],
+    expected: &[&str],
+    opening_ids: &[&str],
+    entrance: usize,
+    occupied: usize,
+) -> Result<(), &'static str> {
+    if zones.len() != expected.len() || openings.len() != opening_ids.len() {
+        return Err("survey inventory");
+    }
+    for (z, &id) in zones.iter().zip(expected) {
         if z.id != id
             || !(z.volume_m3 > 0.0
                 && z.floor_m2 > 0.0
@@ -529,7 +556,7 @@ pub(crate) fn validate_schedule(
     };
     for (i, o) in openings.iter().enumerate() {
         let gross = o.plane.area();
-        if !OPENING_IDS.contains(&o.id)
+        if !opening_ids.contains(&o.id)
             || !connected(o.room, o.other)
             || !o.plane.valid()
             || !o.closed.valid(gross)
@@ -554,9 +581,9 @@ pub(crate) fn validate_schedule(
         }
     }
     // Each pass reaches at least one more room along any unfinished route
-    // from the hall. A simple route crosses at most zones.len() - 1 openings.
-    let mut reachable = [false; 9];
-    reachable[0] = true;
+    // from the entrance. A simple route crosses at most zones.len() - 1 openings.
+    let mut reachable = vec![false; zones.len()];
+    reachable[entrance] = true;
     for _ in 1..zones.len() {
         for o in openings {
             let Some(b) = expected.iter().position(|&id| id == o.other) else {
@@ -571,7 +598,7 @@ pub(crate) fn validate_schedule(
             reachable[b] = either_reachable;
         }
     }
-    if !reachable.into_iter().all(|v| v) {
+    if !reachable[..occupied].iter().all(|&v| v) {
         return Err("disconnected rooms");
     }
 

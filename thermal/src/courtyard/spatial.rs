@@ -3,7 +3,7 @@
 mod grid;
 mod matrix;
 
-use super::{DENSITY_KG_PER_M3, House, OPENINGS, SPECIFIC_HEAT_J_PER_KG_K, ZONES, indoor};
+use super::{DENSITY_KG_PER_M3, Design, House, SPECIFIC_HEAT_J_PER_KG_K, exchange_area};
 use crate::room::{RoomError, positive, require};
 pub use grid::Cell;
 use grid::Weights;
@@ -46,7 +46,8 @@ impl Pose {
         diffusivity: f64,
     ) -> Result<Self, RoomError> {
         let zone = cells[0].zone;
-        let room = ZONES[zone];
+        let survey = house.design.survey();
+        let room = survey.zones[zone];
         let mut contacts = Vec::new();
         for (i, p) in house.patches().iter().enumerate() {
             let reverse = p.boundary.other_zone == Some(zone);
@@ -60,12 +61,12 @@ impl Pose {
             });
         }
         let mut inlets = Vec::new();
-        for &opening in OPENINGS {
+        for &opening in survey.openings {
             let reverse = opening.other == room.id;
             if !reverse && opening.room != room.id {
                 continue;
             }
-            let from = indoor(if reverse { opening.room } else { opening.other });
+            let from = survey.indoor(if reverse { opening.room } else { opening.other });
             let watts_per_k = if let Some(other) = from {
                 let link = house
                     .mixing()
@@ -74,8 +75,9 @@ impl Pose {
                     .ok_or(RoomError::InvalidInput("indoor mixing link"))?;
                 link.kg_per_s * SPECIFIC_HEAT_J_PER_KG_K
             } else {
-                let area = if open { opening.open } else { opening.closed };
-                AIR_J_PER_M3_K * house.options.replacement_m_per_s * area.free_m2
+                AIR_J_PER_M3_K
+                    * house.options.replacement_m_per_s
+                    * exchange_area(house.design, opening, open)
             };
             if watts_per_k == 0.0 {
                 continue;
@@ -83,7 +85,7 @@ impl Pose {
             inlets.push(Inlet {
                 from,
                 watts_per_k,
-                weights: grid::inlet(cells, opening, reverse, from.is_none())?,
+                weights: grid::inlet(room.id, cells, opening, reverse, from.is_none())?,
             });
         }
 
@@ -208,13 +210,14 @@ impl RoomGrid {
 pub(super) struct Checkpoint {
     steps: u64,
     values: Vec<f64>,
-    residuals: [f64; ZONES.len()],
-    corrections: [f64; ZONES.len()],
+    residuals: Vec<f64>,
+    corrections: Vec<f64>,
 }
 
 /// Downstream air state. Construct at the common start and advance once
 /// after every successful step of the same house, including during replay.
 pub struct AirMap {
+    design: Design,
     step_s: f64,
     cells: Vec<Cell>,
     rooms: Vec<RoomGrid>,
@@ -239,9 +242,10 @@ impl AirMap {
         positive(diffusivity_m2_per_s, "air diffusivity")?;
         let mut cells = Vec::new();
         let mut rooms = Vec::new();
-        for (zone, room) in ZONES.iter().enumerate() {
+        let survey = house.design.survey();
+        for (zone, room) in survey.zones[..survey.occupied].iter().enumerate() {
             let start = cells.len();
-            cells.extend(grid::columns(zone, max_width_m)?);
+            cells.extend(grid::columns(zone, *room, max_width_m)?);
             let columns = &cells[start..];
             let capacity = AIR_J_PER_M3_K * room.volume_m3;
             let fractions: Vec<_> = columns
@@ -258,10 +262,11 @@ impl AirMap {
         let state = Checkpoint {
             steps: 0,
             values: vec![house.options.initial_c; cells.len()],
-            residuals: [0.0; ZONES.len()],
-            corrections: [0.0; ZONES.len()],
+            residuals: vec![0.0; survey.occupied],
+            corrections: vec![0.0; survey.occupied],
         };
         Ok(Self {
+            design: house.design,
             step_s: house.options.step_s,
             cells,
             rooms,
@@ -309,6 +314,7 @@ impl AirMap {
     /// A rejected step publishes no changes to any column.
     pub fn advance(&mut self, house: &House) -> Result<(), RoomError> {
         // The precomputed factors include each column's capacity divided by this step.
+        require(house.design == self.design, "air map design")?;
         require(house.options.step_s == self.step_s, "air map time step")?;
         self.next.steps = self.state.steps + 1;
         require(

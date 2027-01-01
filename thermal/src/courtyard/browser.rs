@@ -2,8 +2,8 @@
 //! before the next export call and reacquire memory.buffer after allocations.
 
 use super::spatial::{AirMap, Checkpoint};
-use super::{Controls, House, Inputs, Weather, history};
-use crate::courtyard::geometry::{FACES, Kind, Normal, OPENINGS, ZONES};
+use super::{Controls, Design, House, Inputs, Weather, history};
+use crate::courtyard::geometry::{Kind, Normal};
 use crate::network::{Balance, Network};
 use crate::room::{Cooling, RoomError};
 use std::cell::RefCell;
@@ -36,9 +36,9 @@ struct Session {
 }
 
 impl Session {
-    fn new(weather: Weather) -> Result<Self, RoomError> {
-        let (house, air) = history::start(weather)?;
-        let catalog = catalog(&house)?;
+    fn new(weather: Weather, design: Design, versioned: bool) -> Result<Self, RoomError> {
+        let (house, air) = history::start_design(design, weather)?;
+        let catalog = catalog(&house, versioned)?;
         let midnight = Midnight {
             network: house.network.clone(),
             inputs: house.current.clone(),
@@ -143,7 +143,7 @@ impl Session {
         data.clear();
         data.push(network.elapsed_s());
         let Some((controls, balance)) = self.interval else {
-            data.extend((0..ZONES.len()).map(|i| network.air_c(i)));
+            data.extend((0..self.house.design.survey().zones.len()).map(|i| network.air_c(i)));
             return data.as_ptr();
         };
         data.extend([
@@ -181,11 +181,18 @@ impl Session {
 }
 
 // Read the installed capacities even when switched off. These inputs are never stepped.
-fn catalog(house: &House) -> Result<String, RoomError> {
-    let mut rated = Inputs::new(0);
-    rated.set_zone_inputs(25.0, 0.0, true, house.options.capacity_factor)?;
+fn catalog(house: &House, versioned: bool) -> Result<String, RoomError> {
+    let survey = house.design.survey();
+    let mut rated = Inputs::new(survey, 0);
+    rated.set_zone_inputs(survey, 25.0, 0.0, true, house.options.capacity_factor)?;
     let mut text = String::new();
-    for (zone, input) in ZONES.iter().zip(rated.zones) {
+    if versioned {
+        text.push_str(match house.design {
+            Design::Courtyard => "courtyard 1\n",
+            Design::River => "river 1\n",
+        });
+    }
+    for (zone, input) in survey.zones.iter().zip(rated.zones) {
         let capacity = match input.air.cooling {
             Cooling::Off => 0.0,
             Cooling::On { capacity_w, .. } => capacity_w,
@@ -193,7 +200,7 @@ fn catalog(house: &House) -> Result<String, RoomError> {
         writeln!(text, "{} {capacity}", zone.id).unwrap();
     }
     // The browser checks these names verbatim, independently of Rust enum names.
-    for opening in OPENINGS {
+    for opening in survey.openings {
         let kind = match opening.kind {
             Kind::Fixed => "Fixed",
             Kind::Slider => "Slider",
@@ -210,8 +217,8 @@ fn catalog(house: &House) -> Result<String, RoomError> {
     }
     for (i, patch) in house.patches().iter().enumerate() {
         let outside = match patch.opening {
-            Some(j) => OPENINGS[j].other,
-            None => FACES[i].other,
+            Some(j) => survey.openings[j].other,
+            None => survey.faces[i].other,
         };
         let normal = match patch.plane.normal {
             Normal::North => "North",
@@ -224,7 +231,7 @@ fn catalog(house: &House) -> Result<String, RoomError> {
         writeln!(
             text,
             "{} {} {outside} {normal}",
-            patch.id, ZONES[patch.boundary.zone].id
+            patch.id, survey.zones[patch.boundary.zone].id
         )
         .unwrap();
     }
@@ -235,6 +242,20 @@ fn catalog(house: &House) -> Result<String, RoomError> {
 // standalone module. No pointer or allocation is accepted from the host.
 #[unsafe(no_mangle)]
 pub extern "C" fn dayhouse_start(weather: f64) -> *const u8 {
+    start(weather, Design::Courtyard, false)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn dayhouse_start_house(weather: f64, house: f64) -> *const u8 {
+    let design = match house {
+        0.0 => Design::Courtyard,
+        1.0 => Design::River,
+        _ => return std::ptr::null(),
+    };
+    start(weather, design, true)
+}
+
+fn start(weather: f64, design: Design, versioned: bool) -> *const u8 {
     let weather = match weather {
         0.0 => Weather::Equinox,
         1.0 => Weather::Warm,
@@ -247,7 +268,7 @@ pub extern "C" fn dayhouse_start(weather: f64) -> *const u8 {
         }
         _ => return std::ptr::null(),
     };
-    let Ok(session) = Session::new(weather) else {
+    let Ok(session) = Session::new(weather, design, versioned) else {
         return std::ptr::null();
     };
     let address = session.catalog.as_ptr();

@@ -1,9 +1,10 @@
 //! Orthogonal subdivisions of the measured clear plans, independent of visibility.
 use super::AIR_J_PER_M3_K;
 use crate::courtyard::geometry::{
-    BEDROOM, FACES, HALL, KITCHEN, LANDING, LIVING, Normal, OPENINGS, Opening, Plane, SHOWER,
-    STAIR, UTILITY, WC, ZONES,
+    BEDROOM, HALL, KITCHEN, LANDING, LIVING, Normal, Opening, Plane, SHOWER, STAIR, UTILITY, WC,
+    Zone,
 };
+use crate::courtyard::river;
 use crate::room::{RoomError, require};
 use Normal::{Down, East, North, Up, West};
 
@@ -52,7 +53,7 @@ fn footprint(id: &str) -> &'static [Rect] {
             [1.8, -1.51, 6.0135, 3.1475],
             [1.813, 3.1475, 6.0135, 4.2885],
         ],
-        _ => &[],
+        _ => river::footprint(id),
     }
 }
 
@@ -72,8 +73,7 @@ fn divisions(rects: &[Rect], axis: usize, width: f64) -> Vec<f64> {
     edges
 }
 
-pub(super) fn columns(zone: usize, width: f64) -> Result<Vec<Cell>, RoomError> {
-    let room = ZONES[zone];
+pub(super) fn columns(zone: usize, room: Zone, width: f64) -> Result<Vec<Cell>, RoomError> {
     let rects = footprint(room.id);
     require(!rects.is_empty(), "room footprint")?;
     let x = divisions(rects, 0, width);
@@ -141,7 +141,7 @@ fn free_span(opening: Opening) -> Result<[f64; 2], RoomError> {
         "cy-w09" => [0.412, 1.373],
         "cy-w11" => [-4.147, -3.178],
         "cy-w13" => [-1.848, -0.882],
-        _ => return Err(RoomError::InvalidInput("free opening span")),
+        _ => river::free_span(opening).ok_or(RoomError::InvalidInput("free opening span"))?,
     })
 }
 
@@ -193,6 +193,7 @@ fn strip(plane: Plane) -> ([f64; 2], f64) {
 // All scheduled vertical contacts face the outermost column of their row
 // or file. This also handles the offset reveals and chimney returns.
 fn wall(
+    room: &str,
     cells: &[Cell],
     normal: Normal,
     reverse: bool,
@@ -225,7 +226,7 @@ fn wall(
             return 0.0;
         }
         // Exclude the end of the privacy screen from the hall-facing wall.
-        if ZONES[cell.zone].id == WC && along_x && high && cell.north < -0.7 {
+        if room == WC && along_x && high && cell.north < -0.7 {
             return 0.0;
         }
         width * height
@@ -237,6 +238,7 @@ fn wall(
 }
 
 pub(super) fn inlet(
+    room: &str,
     cells: &[Cell],
     opening: Opening,
     reverse: bool,
@@ -248,7 +250,7 @@ pub(super) fn inlet(
     } else {
         strip(plane).0
     };
-    wall(cells, plane.normal, reverse, (span, 1.0), &[])
+    wall(room, cells, plane.normal, reverse, (span, 1.0), &[])
 }
 
 pub(super) fn contact(
@@ -260,8 +262,10 @@ pub(super) fn contact(
 ) -> Result<Weights, RoomError> {
     let p = &house.patches()[patch];
     let plane = p.plane;
-    let face = FACES.get(patch);
-    let hole = face.and_then(|f| OPENINGS.iter().find_map(|o| f.cutout(o)));
+    let survey = house.design.survey();
+    let room = survey.zones[cells[0].zone].id;
+    let face = survey.faces.get(patch);
+    let hole = face.and_then(|f| survey.openings.iter().find_map(|o| f.cutout(o)));
     if matches!(plane.normal, Up | Down) {
         let opposite = face.map_or(&[][..], |f| {
             footprint(if reverse { f.room } else { f.other })
@@ -276,11 +280,11 @@ pub(super) fn contact(
         cuts.push(([-2.51, -2.165], 0.06));
     }
     if open && let Some(index) = p.opening {
-        let opening = OPENINGS[index];
+        let opening = survey.openings[index];
         if opening.open.free_m2 > 0.0 {
             let span = free_span(opening)?;
             cuts.push((span, opening.open.free_m2 / (span[1] - span[0])));
         }
     }
-    wall(cells, plane.normal, reverse, strip(plane), &cuts)
+    wall(room, cells, plane.normal, reverse, strip(plane), &cuts)
 }

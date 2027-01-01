@@ -3,11 +3,7 @@
 #[path = "src/lib.rs"]
 pub mod thermal;
 
-use courtyard::{
-    Options,
-    history::{WARM_UP_DAYS, warm_up},
-    weather::Day,
-};
+use courtyard::{Design, Options, history::warm_up_design, weather::Day};
 use std::{env, fmt::Write, fs, path::PathBuf, thread};
 use thermal::{ABSOLUTE_ZERO_C, courtyard, network, room};
 
@@ -17,9 +13,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    generate(Design::Courtyard, "midnights.rs")?;
+    generate(Design::River, "river.rs")
+}
+
+fn generate(design: Design, filename: &str) -> Result<(), Box<dyn std::error::Error>> {
     let runs: Vec<_> = Day::selectable()
         .iter()
-        .map(|day| thread::spawn(move || warm_up(day, WARM_UP_DAYS, Options::default().initial_c)))
+        .map(|day| {
+            thread::spawn(move || {
+                warm_up_design(
+                    design,
+                    day,
+                    design.history_days(),
+                    Options::default().initial_c,
+                )
+            })
+        })
         .collect();
 
     // Debug formatting round-trips binary64 temperatures. Keep catalog order
@@ -31,6 +41,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     states.push_str("]\n");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo build directory"));
-    fs::write(out.join("midnights.rs"), states)?;
+    fs::write(out.join(filename), states)?;
     Ok(())
 }

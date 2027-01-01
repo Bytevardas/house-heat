@@ -1,6 +1,6 @@
 //! One common-start day. Temperatures and powers are endpoint snapshots.
 //! Cooling energy integrates every step from local midnight.
-use dayhouse_thermal::courtyard::{Controls, Weather, geometry::ZONES, history, weather::Day};
+use dayhouse_thermal::courtyard::{Controls, Design, Weather, history, weather::Day};
 use std::io::{BufWriter, Write, stdout};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -21,10 +21,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("off") | None => false,
         _ => return Err("AC must be off or on".into()),
     };
-    if args.len() > 3 {
-        return Err("usage: courtyard [equinox|warm|cool|day-id] [closed|open] [off|on]".into());
+    let design = match args.get(3).map(String::as_str) {
+        Some("courtyard") | None => Design::Courtyard,
+        Some("river") => Design::River,
+        _ => return Err("unknown house".into()),
+    };
+    if args.len() > 4 {
+        return Err(
+            "usage: courtyard [equinox|warm|cool|day-id] [closed|open] [off|on] [courtyard|river]"
+                .into(),
+        );
     }
-    let (mut house, _) = history::start(weather)?;
+    let (mut house, _) = history::start_design(design, weather)?;
     let mut output = BufWriter::new(stdout().lock());
     writeln!(
         output,
@@ -41,7 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 output,
                 "{},{},{:.5},{:.5},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.5},{:.7},{:.4},{:.7}",
                 network.elapsed_s(),
-                ZONES[i].id,
+                design.survey().zones[i].id,
                 r.air_c,
                 r.radiant_c,
                 r.ventilation_w,
