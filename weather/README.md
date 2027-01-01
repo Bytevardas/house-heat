@@ -35,11 +35,14 @@ python3 weather/extract.py "$(mktemp -d)"
 
 The argument is a directory for the original JSON responses. Use the same
 directory to replay without requests. A fresh archive query may reflect
-later revisions. Each file is named by a city digit and YYYYMMDD.
+later revisions. File names combine the city digit, YYYYMMDD and number
+of preceding days, for example `420230715-14.json`. One request per city
+and season includes every local date from the 1st through the 15th and
+the midnight ending the 15th. Only the 15th is selectable.
 The script checks the grid, units, timestamps and numeric values before
 generating both `thermal/src/courtyard/samples.rs` and `src/weather.json`.
 The latter holds display metadata and hourly lows and highs for 00–23.
-The 25th temperature only provides a right endpoint for interpolation.
+The 25th temperature is the shared endpoint with the next local date.
 
 | Key | City | Latitude, longitude (° N, ° E) | IANA zone | UTC offset January / July |
 | --- | --- | --- | --- | --- |
@@ -48,13 +51,74 @@ The 25th temperature only provides a right endpoint for interpolation.
 | 3 | London | 51.51, −0.13 | Europe/London | 0 / +1 |
 | 4 | Stockholm | 59.33, 18.07 | Europe/Stockholm | +1 / +2 |
 
+## How the house starts
+
+Each historical scenario starts with **13 preceding days**, the 2nd
+through the 14th inclusive. The Rust solver starts at 25 °C on the 2nd
+and advances 112,320 ten-second intervals without interruption. It uses
+each date’s weather, sun path and physical shading. All exterior openings
+stay shut and AC stays off. Interior routes, scheduled gains, prescribed
+air exchange, mixing and the 20 °C ground bath remain in effect.
+
+This common passive history lets a comparison isolate what happens when
+the user changes operation from midnight on the 15th. Occupant behaviour
+is unknown. Sustained lack of heating, cooling or window opening can leave
+the house very cold or very hot. Do not interpret these runs as observed
+indoor conditions or as a normally conditioned home.
+
+We compared uniform 10 and 40 °C seeds across all eight dates, with each
+of the four switch combinations from midnight. The limits were 0.05 K in
+room or local air, 0.10 K at any solid cell or active face and 0.10 kWh
+in cumulative house cooling. Temperatures are displayed to 0.1 °C. The
+energy limit is less than one minute at full capacity, including on days
+with very little cooling. Worst absolute differences over the visible
+day, sampled every step, were as follows.
+
+| Preceding days | Room K | Column K | Solid K | Face K | Cooling kWh |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 4.6567 | 4.9244 | 8.4482 | 7.4474 | 38.3893 |
+| 7 | 0.4016 | 0.4243 | 0.7931 | 0.6702 | 3.1576 |
+| 12 | 0.0190 | 0.0201 | 0.0377 | 0.0318 | 0.1427 |
+| 13 | 0.0103 | 0.0109 | 0.0204 | 0.0173 | 0.0770 |
+| 14 | 0.0056 | 0.0059 | 0.0111 | 0.0093 | 0.0415 |
+
+Thirteen was the shortest passing duration tested. Retain the 1st to
+reproduce the 14-day comparison. Reassess this choice after changes to
+the house, weather library or thermal assumptions.
+
+### Rebuild the midnight states
+
+Install Rust’s `wasm32-unknown-unknown` target once. Run `pnpm build`
+or `pnpm dev` from the repository root. Cargo runs `thermal/build.rs` on
+the host for Wasm targets. It uses the same Rust model and checked-in
+weather as the native CLI. After a solver or weather change, Cargo
+regenerates all eight states before compiling the worker. Unchanged
+builds reuse Cargo’s output for the current target and profile.
+
+Each state contains the weather ID and 3,838 binary64 temperatures in °C.
+Cargo writes `midnights.rs` in its build output directory (`OUT_DIR`).
+The worker embeds the states and selectable weather. No generated file
+needs to be copied into the repository. A standalone build follows the
+same path, including when using a custom target directory.
+
+```sh
+cargo build --manifest-path thermal/Cargo.toml --release --locked --offline --target wasm32-unknown-unknown
+```
+
+For example, run the same history and visible day natively with
+`cargo run --manifest-path thermal/Cargo.toml --release --locked --offline --bin courtyard -- 420230715 closed off`.
+The Stockholm bedroom (cy-r07) reaches 31.727 °C at 54,000 s.
+The Lisbon equinox demo still starts uniformly at 25 °C without history.
+
 ## Clock and radiation
 
 The archive returns UTC. Each chosen local day has 24 hours. Temperature
 at 2 m is instantaneous dry-bulb °C, interpolated linearly to 10 s step
-ends. The last step at midnight uses the first sample of the repeated
-day. An outdoor jump is possible. Materials, indoor air, controls and
-accumulated cooling carry over. No warm-up precedes the common 25 °C start.
+ends. During warm-up the last step uses the next date’s midnight.
+The visible day repeats, so its last step uses its own first temperature.
+An outdoor jump is possible. Materials, indoor air, controls and cumulative
+sensible cooling carry over. Restart restores the selected midnight state,
+closed and off, with zero visible cooling.
 
 Direct and diffuse radiation are **horizontal** means in W/m² over the
 preceding hour. For example, 14:00 UTC in July in Lisbon supplies the

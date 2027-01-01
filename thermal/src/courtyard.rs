@@ -3,6 +3,7 @@
 #[cfg(target_arch = "wasm32")]
 mod browser;
 pub mod geometry;
+pub mod history;
 mod samples;
 pub mod solar;
 pub mod spatial;
@@ -465,6 +466,15 @@ impl House {
     /// Repeat weather and internal gains every 24 hours. Each call consumes
     /// just the two target states. Restart with a new house and replay the inputs.
     pub fn step(&mut self, weather: Weather, controls: Controls) -> Result<Balance, RoomError> {
+        self.step_interval(weather, controls, true)
+    }
+
+    fn step_interval(
+        &mut self,
+        weather: Weather,
+        controls: Controls,
+        repeat: bool,
+    ) -> Result<Balance, RoomError> {
         let second = match (&self.sunlight, weather) {
             (Some(light), Weather::Historical(day)) if light.day.id == day.id => {
                 light.second_at_step(self.network.steps() + 1)
@@ -478,7 +488,12 @@ impl House {
         };
         let hour = second / 3600.0;
         let radiation = self.sunlight.as_ref().map(|light| light.at(hour));
-        let outdoor = weather.outdoor_c(hour);
+        // Only a visible repeat wraps to the same morning. Consecutive days
+        // share their actual midnight sample at the last step endpoint.
+        let outdoor = match weather {
+            Weather::Historical(day) if !repeat && second == 0.0 => day.temperature_c[24],
+            _ => weather.outdoor_c(hour),
+        };
         let wave = (TAU * (hour - 12.0) / 24.0).cos().max(0.0);
         let next = &mut self.next;
         next.open = controls.open;

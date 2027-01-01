@@ -131,8 +131,9 @@ export default function WeatherPicker({
           </button>
         </div>
         <p id="weather-reset" className="text-xs leading-relaxed text-muted">
-          Switching resets history to day 1 and keeps the time. Your current switches apply from
-          midnight. Weather repeats daily.
+          Historical days start after 13 days of local weather with exterior openings shut and AC
+          off. Switching keeps the time and applies your settings from midnight on day 1. Weather
+          repeats daily.
         </p>
         <div className="my-4 grid grid-cols-[auto_1fr_1fr] items-center gap-1.5 tabular-nums">
           <div className="sticky top-0 z-10 col-span-full grid grid-cols-subgrid bg-white py-2 text-xs">

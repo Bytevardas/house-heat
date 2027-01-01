@@ -2,7 +2,7 @@
 //! before the next export call and reacquire memory.buffer after allocations.
 
 use super::spatial::{AirMap, Checkpoint};
-use super::{Controls, House, Inputs, Options, Weather};
+use super::{Controls, House, Inputs, Weather, history};
 use crate::courtyard::geometry::{FACES, Kind, Normal, OPENINGS, ZONES};
 use crate::network::{Balance, Network};
 use crate::room::{Cooling, RoomError};
@@ -37,8 +37,7 @@ struct Session {
 
 impl Session {
     fn new(weather: Weather) -> Result<Self, RoomError> {
-        let house = House::for_weather(Options::default(), weather)?;
-        let air = AirMap::new(&house)?;
+        let (house, air) = history::start(weather)?;
         let catalog = catalog(&house)?;
         let midnight = Midnight {
             network: house.network.clone(),

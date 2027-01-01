@@ -140,11 +140,13 @@ export default function Temperatures({
             <p className="warmest text-xs text-muted">Between rooms</p>
           )}
           <div className="delivery text-xs text-muted">
-            {coolingW !== null && totalCoolingJ !== null ? (
+            {totalCoolingJ !== null ? (
               <>
-                <span>
-                  Cooling <span>· 10 s</span> <b>{formatPower(coolingW)}</b>
-                </span>
+                {coolingW !== null && (
+                  <span>
+                    Cooling <span>· 10 s</span> <b>{formatPower(coolingW)}</b>
+                  </span>
+                )}
                 <span>
                   Since start <b>{formatEnergy(totalCoolingJ)}</b>
                 </span>

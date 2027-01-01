@@ -341,6 +341,10 @@ impl Layer {
         &self.temperatures
     }
 
+    pub(crate) fn initialise_profile(&mut self, values: &[f64]) {
+        self.temperatures.copy_from_slice(values);
+    }
+
     // Eliminate cells from outside in, leaving one load per room node.
     pub(crate) fn prepare(
         &mut self,

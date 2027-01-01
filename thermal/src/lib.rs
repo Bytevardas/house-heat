@@ -6,7 +6,7 @@ pub mod room;
 
 use std::{fmt, mem};
 
-const ABSOLUTE_ZERO_C: f64 = -273.15;
+pub(crate) const ABSOLUTE_ZERO_C: f64 = -273.15;
 
 /// Temperatures must be finite and at least −273.15 °C.
 /// All other inputs must be finite and positive.

@@ -1,8 +1,6 @@
 //! One common-start day. Temperatures and powers are endpoint snapshots.
 //! Cooling energy integrates every step from local midnight.
-use dayhouse_thermal::courtyard::{
-    Controls, House, Options, Weather, geometry::ZONES, weather::Day,
-};
+use dayhouse_thermal::courtyard::{Controls, Weather, geometry::ZONES, history, weather::Day};
 use std::io::{BufWriter, Write, stdout};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -26,8 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.len() > 3 {
         return Err("usage: courtyard [equinox|warm|cool|day-id] [closed|open] [off|on]".into());
     }
-    let options = Options::default();
-    let mut house = House::for_weather(options, weather)?;
+    let (mut house, _) = history::start(weather)?;
     let mut output = BufWriter::new(stdout().lock());
     writeln!(
         output,

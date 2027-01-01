@@ -18,6 +18,14 @@ pub struct Day {
 }
 
 impl Day {
+    pub fn selectable() -> &'static [Self] {
+        DAYS
+    }
+
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
     pub fn find(id: u32) -> Option<&'static Self> {
         DAYS.iter().find(|day| day.id == id)
     }
@@ -46,7 +54,7 @@ impl SunPath {
     }
 
     pub fn for_day(day: &Day) -> Self {
-        // NOAA fractional-year approximation at local noon (all samples are 2023).
+        // NOAA fractional-year approximation at local noon (non-leap years).
         let g = TAU * f64::from(day.ordinal - 1) / 365.0;
         let (s, c) = g.sin_cos();
         let (s2, c2) = (2.0 * g).sin_cos();

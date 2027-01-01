@@ -264,6 +264,32 @@ impl Network {
         &self.reports
     }
 
+    /// Load stored temperatures into a fresh network. Reports, time and
+    /// cooling integrals belong to the new run.
+    pub(crate) fn initialise_temperatures(&mut self, values: &[f64]) -> Result<(), RoomError> {
+        let count = self.air.len()
+            + self
+                .partitions
+                .iter()
+                .map(|p| p.layer.temperatures_c().len())
+                .sum::<usize>();
+        require(
+            self.steps == 0 && values.len() == count,
+            "network initial state",
+        )?;
+        for &value in values {
+            temperature(value, "network initial temperature")?;
+        }
+        let (air, mut rest) = values.split_at(self.air.len());
+        self.air.copy_from_slice(air);
+        for partition in &mut self.partitions {
+            let (profile, tail) = rest.split_at(partition.layer.temperatures_c().len());
+            partition.layer.initialise_profile(profile);
+            rest = tail;
+        }
+        Ok(())
+    }
+
     // Only the preset's massless projected areas can change between poses.
     pub(crate) fn set_area(&mut self, index: usize, area: f64) {
         let p = &mut self.partitions[index];

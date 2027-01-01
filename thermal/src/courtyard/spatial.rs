@@ -270,6 +270,18 @@ impl AirMap {
         })
     }
 
+    pub(super) fn initialise_temperatures(&mut self, values: &[f64]) -> Result<(), RoomError> {
+        require(
+            self.steps() == 0 && values.len() == self.cells.len(),
+            "initial air field",
+        )?;
+        for &value in values {
+            crate::room::temperature(value, "initial air column")?;
+        }
+        self.state.values.copy_from_slice(values);
+        Ok(())
+    }
+
     /// Number of completed house intervals represented by this field.
     pub fn steps(&self) -> u64 {
         self.state.steps

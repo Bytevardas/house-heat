@@ -67,7 +67,7 @@ export default defineConfig({
         if (this.environment.name !== 'client') return;
         const path = normalizePath(relative('thermal', file));
         const cargo = path === 'Cargo.toml' || path === 'Cargo.lock';
-        const rust = path.startsWith('src/') && path.endsWith('.rs');
+        const rust = path === 'build.rs' || (path.startsWith('src/') && path.endsWith('.rs'));
         if (!rust && !cargo) return;
         // A running instance owns the entire thermal history. Reload only after a successful build.
         if (

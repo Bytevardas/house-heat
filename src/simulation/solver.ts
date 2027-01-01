@@ -271,7 +271,12 @@ function readCells(data: Float64Array, rooms: Room[]) {
   return cells;
 }
 
-function validateField(field: AirField, rooms: RoomReading[], step: number) {
+// Equinox, warm and cool have the original uniform start and no initial report.
+function constructed(weatherId: number) {
+  return weatherId === 0 || weatherId === 1 || weatherId === 2;
+}
+
+function validateField(field: AirField, rooms: RoomReading[], step: number, weatherId: number) {
   requireValid(field?.step === step, 'field step');
   const { cells, temperatures } = field;
   requireValid(
@@ -331,7 +336,7 @@ function validateField(field: AirField, rooms: RoomReading[], step: number) {
       requireValid(
         temperature !== undefined &&
           validTemperature(temperature) &&
-          (step !== 0 || temperature === 25),
+          (step !== 0 || !constructed(weatherId) || temperature === 25),
         'local air temperature',
       );
       area += size;
@@ -353,18 +358,22 @@ function validateField(field: AirField, rooms: RoomReading[], step: number) {
 // Check every expected slot, including holes in a malformed array.
 export function validateSnapshot(snapshot: Snapshot, step: number, weatherId: number) {
   validateConditions(snapshot.conditions, weatherId);
-  validateReadings(snapshot, step);
-  validateField(snapshot.field, snapshot.rooms, step);
+  validateReadings(snapshot, step, weatherId);
+  validateField(snapshot.field, snapshot.rooms, step, weatherId);
 }
 
-function validateReadings(snapshot: HouseReadings, step: number) {
+function validateReadings(snapshot: HouseReadings, step: number, weatherId: number) {
+  const initialEnergy = constructed(weatherId) ? null : 0;
   requireValid(snapshot?.step === step, 'step');
   const { rooms, surfaces, interval } = snapshot;
   requireValid(Array.isArray(rooms) && rooms.length === roomIds.length, 'room count');
   requireValid(Array.isArray(surfaces), 'surfaces');
   if (step === 0) {
     requireValid(interval === null && surfaces.length === 0, 'initial interval');
-    requireValid(snapshot.coolingW === null && snapshot.totalCoolingJ === null, 'initial cooling');
+    requireValid(
+      snapshot.coolingW === null && snapshot.totalCoolingJ === initialEnergy,
+      'initial cooling',
+    );
   } else {
     requireValid(
       typeof interval?.open === 'boolean' && typeof interval.ac === 'boolean',
@@ -380,7 +389,7 @@ function validateReadings(snapshot: HouseReadings, step: number) {
     requireValid(validTemperature(room.airC), 'air temperature');
     const { coolingW, totalCoolingJ } = room;
     if (!interval) {
-      requireValid(coolingW === null && totalCoolingJ === null, 'initial room cooling');
+      requireValid(coolingW === null && totalCoolingJ === initialEnergy, 'initial room cooling');
       continue;
     }
     const limitW = interval.ac ? room.capacityW : 0;
@@ -419,7 +428,12 @@ function validateReadings(snapshot: HouseReadings, step: number) {
   });
 }
 
-function readSnapshot(rooms: Room[], data: Float64Array, step: number): HouseReadings {
+function readSnapshot(
+  rooms: Room[],
+  data: Float64Array,
+  step: number,
+  weatherId: number,
+): HouseReadings {
   requireValid(data[0] === step * 10 && data.every(Number.isFinite), 'readings');
   function value(index: number) {
     const entry = data[index];
@@ -428,7 +442,7 @@ function readSnapshot(rooms: Room[], data: Float64Array, step: number): HouseRea
   }
   if (step === 0) {
     requireValid(data.length === 1 + rooms.length, 'initial air');
-    const empty = { coolingW: null, totalCoolingJ: null };
+    const empty = { coolingW: null, totalCoolingJ: constructed(weatherId) ? null : 0 };
     return {
       step,
       interval: null,
@@ -570,13 +584,13 @@ export function createSolver(instance: WebAssembly.Instance, weatherId = 0): Sol
       step = midnight;
     },
     snapshot() {
-      const report = readSnapshot(rooms, values(snapshot()), step);
-      validateReadings(report, step);
+      const report = readSnapshot(rooms, values(snapshot()), step, weatherId);
+      validateReadings(report, step, weatherId);
       layout ??= readCells(values(cells()), rooms);
       const samples = values(field());
       requireValid(samples[0] === step, 'field step');
       const air = { step, cells: layout, temperatures: samples.slice(1) };
-      validateField(air, report.rooms, step);
+      validateField(air, report.rooms, step, weatherId);
       return { ...report, field: air, conditions: readConditions(values(conditions()), weatherId) };
     },
   };
