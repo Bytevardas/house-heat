@@ -1,19 +1,13 @@
-//! Constructed equinox irradiance. No dependence on renderer lighting or time.
+//! Irradiance and shading on physical planes, independent of the renderer.
 use super::geometry::{Face, Normal, OPENINGS, Plane, SHADES, Shade};
+use super::weather::{Radiation, SunPath};
 use std::f64::consts::TAU;
 
-const SUNRISE_HOUR: f64 = 6.0;
-pub(super) const DAYLIGHT_S: u32 = 12 * 3600;
+pub(super) const DAY_S: u32 = 86400;
 
-/// Sun vector in east, north, up at Lisbon, zero declination, local solar hours.
+/// Constructed equinox reference, in local solar hours.
 pub fn sun(hour: f64) -> [f64; 3] {
-    let latitude = 38.72_f64.to_radians();
-    let angle = TAU * (hour / 24.0 - 0.5);
-    [
-        -angle.sin(),
-        -latitude.sin() * angle.cos(),
-        latitude.cos() * angle.cos(),
-    ]
+    SunPath::equinox().direction(hour)
 }
 
 // Outward axis, sign, strip index axis, exact integration axis. Integrate
@@ -90,63 +84,86 @@ fn beam_fraction(
     (1.0 - blocked / ((plane.max[v] - plane.min[v]) * strips as f64)).clamp(0.0, 1.0)
 }
 
-/// Beam, isotropic sky and ground reflection in W/m². Only beam is obstructed.
-pub fn irradiance(plane: Plane, hour: f64, strips: usize) -> f64 {
-    projected(plane, hour, strips, &mut Vec::new())
+pub(super) fn equinox_beam(hour: f64) -> f64 {
+    600.0 * (TAU * (hour / 24.0 - 0.5)).cos().max(0.0)
 }
 
-fn projected(plane: Plane, hour: f64, strips: usize, shadows: &mut Vec<(f64, f64)>) -> f64 {
-    let direction = sun(hour);
+/// Beam, isotropic sky and ground reflection in W/m². Only beam is obstructed.
+pub fn irradiance(plane: Plane, hour: f64, strips: usize) -> f64 {
+    projected(plane, hour, None, strips, &mut Vec::new())
+}
+
+fn projected(
+    plane: Plane,
+    hour: f64,
+    path: Option<SunPath>,
+    strips: usize,
+    shadows: &mut Vec<(f64, f64)>,
+) -> f64 {
+    let direction = path.map_or_else(|| sun(hour), |path| path.direction(hour));
     if direction[2] <= 1e-10 {
         return 0.0;
     }
     let (axis, sign, ..) = axes(plane.normal);
     let incidence = (sign * direction[axis]).max(0.0);
+    let exposure = incidence * beam_fraction(plane, direction, SHADES, strips, shadows);
+    // Historical bins change discontinuously. Only interpolate geometry across
+    // an hour boundary. Keep the original full irradiance table for the demo.
+    if path.is_some() {
+        return exposure;
+    }
     let vertical = if axis == 2 { sign } else { 0.0 };
-    let wave = (TAU * (hour / 24.0 - 0.5)).cos();
-    let beam = 600.0 * wave;
-    let diffuse = 90.0 * wave;
+    let beam = equinox_beam(hour);
+    let diffuse = 0.15 * beam;
     let horizontal = beam * direction[2] + diffuse;
-    beam * incidence * beam_fraction(plane, direction, SHADES, strips, shadows)
-        + diffuse * (1.0 + vertical) / 2.0
-        + 0.2 * horizontal * (1.0 - vertical) / 2.0
+    beam * exposure + diffuse * (1.0 + vertical) / 2.0 + 0.2 * horizontal * (1.0 - vertical) / 2.0
 }
 
-/// Tabulate only daylight. Both endpoints are dark.
 pub(super) struct Daylight {
+    start_s: f64,
     interval_s: f64,
     samples: Vec<f64>,
+    normal: Normal,
 }
 
 impl Daylight {
-    pub fn new(plane: Plane, interval_s: u32, strips: usize) -> Self {
-        let mut shadows = Vec::new();
-        let samples = (0..=DAYLIGHT_S / interval_s)
-            .map(|i| {
-                projected(
-                    plane,
-                    SUNRISE_HOUR + f64::from(i * interval_s) / 3600.0,
-                    strips,
-                    &mut shadows,
-                )
-            })
-            .collect();
+    fn empty(normal: Normal, interval_s: u32, path: Option<SunPath>) -> Self {
+        // The demo's sampling interval divides 12 hours, but may not divide 6.
+        // Anchor both dark endpoints at 06:00 and 18:00. Historical days can
+        // have sunlight outside that window.
+        let (start, duration) = if path.is_some() {
+            (0, DAY_S)
+        } else {
+            (DAY_S / 4, DAY_S / 2)
+        };
         Self {
+            start_s: f64::from(start),
             interval_s: f64::from(interval_s),
-            samples,
+            samples: vec![0.0; (duration / interval_s + 1) as usize],
+            normal,
         }
+    }
+
+    pub fn new(plane: Plane, interval_s: u32, strips: usize, path: Option<SunPath>) -> Self {
+        let mut table = Self::empty(plane.normal, interval_s, path);
+        let mut shadows = Vec::new();
+        for (i, sample) in table.samples.iter_mut().enumerate() {
+            let second = table.start_s + i as f64 * table.interval_s;
+            *sample = projected(plane, second / 3600.0, path, strips, &mut shadows);
+        }
+        table
     }
 
     /// Average the exposed strips around the actual hole. The glazing itself
     /// may be recessed or raised relative to this plane.
-    pub fn opaque(face: &Face, interval_s: u32, strips: usize) -> Self {
+    pub fn opaque(face: &Face, interval_s: u32, strips: usize, path: Option<SunPath>) -> Self {
         let mut plane = face.plane;
         let (_, _, u, v) = axes(plane.normal);
         let Some(cut) = OPENINGS.iter().find_map(|opening| face.cutout(opening)) else {
-            return Self::new(plane, interval_s, strips);
+            return Self::new(plane, interval_s, strips, path);
         };
         let net = plane.area() - cut.area();
-        let mut samples = vec![0.0; (DAYLIGHT_S / interval_s + 1) as usize];
+        let mut table = Self::empty(plane.normal, interval_s, path);
         for axis in [u, v] {
             let mut lower = plane;
             lower.max[axis] = cut.min[axis];
@@ -157,28 +174,35 @@ impl Daylight {
                 if fraction <= 0.0 {
                     continue;
                 }
-                let daylight = Self::new(strip, interval_s, strips);
-                for (sum, value) in samples.iter_mut().zip(daylight.samples) {
+                let daylight = Self::new(strip, interval_s, strips, path);
+                for (sum, value) in table.samples.iter_mut().zip(daylight.samples) {
                     *sum += value * fraction;
                 }
             }
             plane.min[axis] = cut.min[axis];
             plane.max[axis] = cut.max[axis];
         }
-        Self {
-            interval_s: f64::from(interval_s),
-            samples,
-        }
+        table
     }
 
-    pub fn at(&self, second: f64) -> f64 {
-        let sunrise_s = SUNRISE_HOUR * 3600.0;
-        let sunset_s = sunrise_s + f64::from(DAYLIGHT_S);
-        if !(sunrise_s..sunset_s).contains(&second) {
+    pub fn at(&self, second: f64, radiation: Option<Radiation>) -> f64 {
+        let offset = (second - self.start_s) / self.interval_s;
+        if offset < 0.0 || offset >= (self.samples.len() - 1) as f64 {
             return 0.0;
         }
-        let offset = (second - sunrise_s) / self.interval_s;
         let i = offset.floor() as usize;
-        self.samples[i] * (1.0 - offset.fract()) + self.samples[i + 1] * offset.fract()
+        let sample =
+            self.samples[i] * (1.0 - offset.fract()) + self.samples[i + 1] * offset.fract();
+        let Some(r) = radiation else {
+            return sample;
+        };
+        let sky = match self.normal {
+            Normal::Up => 1.0,
+            Normal::Down => 0.0,
+            _ => 0.5,
+        };
+        r.direct_normal * sample
+            + sky * r.diffuse_horizontal
+            + (1.0 - sky) * 0.2 * r.global_horizontal
     }
 }

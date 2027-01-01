@@ -244,6 +244,9 @@ impl Network {
     pub fn elapsed_s(&self) -> f64 {
         self.steps as f64 * self.step_s
     }
+    pub(crate) fn steps(&self) -> u64 {
+        self.steps
+    }
     pub fn air_c(&self, index: usize) -> f64 {
         self.air[index]
     }

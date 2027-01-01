@@ -1,6 +1,8 @@
-//! One common-start solar day. Temperatures and powers are endpoint snapshots.
-//! Cooling energy integrates every step from local solar midnight.
-use dayhouse_thermal::courtyard::{Controls, House, Options, Weather, geometry::ZONES};
+//! One common-start day. Temperatures and powers are endpoint snapshots.
+//! Cooling energy integrates every step from local midnight.
+use dayhouse_thermal::courtyard::{
+    Controls, House, Options, Weather, geometry::ZONES, weather::Day,
+};
 use std::io::{BufWriter, Write, stdout};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -9,7 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("warm") => Weather::Warm,
         Some("cool") => Weather::Cool,
         Some("equinox") | None => Weather::Equinox,
-        _ => return Err("weather must be equinox, warm or cool".into()),
+        Some(id) => Weather::Historical(Day::find(id.parse()?).ok_or("unknown historical day")?),
     };
     let open = match args.get(1).map(String::as_str) {
         Some("open") => true,
@@ -22,10 +24,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("AC must be off or on".into()),
     };
     if args.len() > 3 {
-        return Err("usage: courtyard [equinox|warm|cool] [closed|open] [off|on]".into());
+        return Err("usage: courtyard [equinox|warm|cool|day-id] [closed|open] [off|on]".into());
     }
     let options = Options::default();
-    let mut house = House::new(options)?;
+    let mut house = House::for_weather(options, weather)?;
     let mut output = BufWriter::new(stdout().lock());
     writeln!(
         output,

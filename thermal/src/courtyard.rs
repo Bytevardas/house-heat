@@ -1,10 +1,12 @@
-//! Courtyard House. Fixed geometry, constructed Lisbon equinox weather and
+//! Courtyard House. Fixed geometry, repeating weather and
 //! prescribed balanced exchange. Switches apply at the start of an interval.
 #[cfg(target_arch = "wasm32")]
 mod browser;
 pub mod geometry;
+mod samples;
 pub mod solar;
 pub mod spatial;
+pub mod weather;
 
 use crate::network::{Balance, Boundary, Mixing, Network, Zone, ZoneInput};
 use crate::room::{
@@ -12,8 +14,9 @@ use crate::room::{
     positive, require,
 };
 use geometry::{FACES, Normal, OPENINGS, Plane, ZONES};
-use solar::{DAYLIGHT_S, Daylight};
+use solar::{DAY_S, Daylight};
 use std::f64::consts::{PI, TAU};
+use weather::{Day, SunPath, Sunlight};
 
 /// Standard dry-air mass per m³, and sensible heat per kg dry air at 0.006 kg/kg.
 pub const DENSITY_KG_PER_M3: f64 = 101325.0 / (287.0 * 293.15 * (1.0 + 1.6077687e-5));
@@ -38,6 +41,7 @@ const GROUND: Film = Film {
 #[derive(Clone, Copy, Debug)]
 pub enum Weather {
     Equinox,
+    Historical(&'static Day),
     Warm,
     Cool,
     /// Controlled reference with diffuse shortwave on roofs and rooflight glass only.
@@ -48,6 +52,7 @@ impl Weather {
     pub fn outdoor_c(self, hour: f64) -> f64 {
         let (mean, swing) = match self {
             Self::Equinox | Self::Diffuse => (25.0, 6.0),
+            Self::Historical(day) => return day.outdoor_c(hour),
             Self::Warm => (29.0, 6.0),
             Self::Cool => (19.0, 3.0),
         };
@@ -117,7 +122,11 @@ impl Patch {
         self.areas[usize::from(open)]
     }
 
-    fn opaque(face: &geometry::Face, options: Options) -> Result<Self, RoomError> {
+    fn opaque(
+        face: &geometry::Face,
+        options: Options,
+        path: Option<SunPath>,
+    ) -> Result<Self, RoomError> {
         let zone = indoor(face.room).ok_or(RoomError::InvalidInput("room"))?;
         let other_zone = indoor(face.other);
         let horizontal = matches!(face.plane.normal, Normal::Up | Normal::Down);
@@ -166,8 +175,9 @@ impl Patch {
             opening: None,
             ground,
             roof: exposed && face.plane.normal == Normal::Up,
-            solar: exposed
-                .then(|| Daylight::opaque(face, options.solar_interval_s, options.shade_strips)),
+            solar: exposed.then(|| {
+                Daylight::opaque(face, options.solar_interval_s, options.shade_strips, path)
+            }),
         })
     }
 
@@ -314,6 +324,7 @@ impl Inputs {
 }
 
 pub struct House {
+    sunlight: Option<Sunlight>,
     options: Options,
     network: Network,
     patches: Vec<Patch>,
@@ -325,6 +336,11 @@ pub struct House {
 
 impl House {
     pub fn new(options: Options) -> Result<Self, RoomError> {
+        Self::for_weather(options, Weather::Equinox)
+    }
+
+    /// Historical days bind a particular sun path to the shade tables.
+    pub fn for_weather(options: Options, weather: Weather) -> Result<Self, RoomError> {
         geometry::validate().map_err(RoomError::InvalidInput)?;
         positive(options.step_s, "step_s")?;
         positive(options.cell_width_m, "cell_width_m")?;
@@ -336,13 +352,18 @@ impl House {
         positive(options.conductivity_factor, "conductivity_factor")?;
         nonnegative(options.mixing_m_per_s, "mixing_m_per_s")?;
         nonnegative(options.replacement_m_per_s, "replacement_m_per_s")?;
-        // Include both dark endpoints and at least one sample between them.
+        // Retain at least one interior sample in the equinox daylight window.
         require(
-            (1..DAYLIGHT_S).contains(&options.solar_interval_s)
-                && DAYLIGHT_S.is_multiple_of(options.solar_interval_s)
+            (1..DAY_S / 2).contains(&options.solar_interval_s)
+                && (DAY_S / 2).is_multiple_of(options.solar_interval_s)
                 && options.shade_strips <= 4096,
             "solar resolution",
         )?;
+        let sunlight = match weather {
+            Weather::Historical(day) => Some(Sunlight::new(day, options.step_s)?),
+            _ => None,
+        };
+        let path = sunlight.as_ref().map(|light| light.path);
         let zones = ZONES
             .iter()
             .map(|z| Zone {
@@ -352,7 +373,7 @@ impl House {
             .collect::<Vec<_>>();
         let mut patches = FACES
             .iter()
-            .map(|face| Patch::opaque(face, options))
+            .map(|face| Patch::opaque(face, options, path))
             .collect::<Result<Vec<_>, _>>()?;
         let mut mixing = Vec::new();
         let mut apertures = Vec::new();
@@ -380,6 +401,7 @@ impl House {
                     opening.plane,
                     options.solar_interval_s,
                     options.shade_strips,
+                    path,
                 ),
             });
         }
@@ -393,6 +415,7 @@ impl House {
         )?;
         Ok(Self {
             options,
+            sunlight,
             network,
             mixing,
             apertures,
@@ -433,11 +456,28 @@ impl House {
         &self.current.apertures
     }
 
-    /// Repeat weather and internal gains every 24 solar hours. Each call consumes
+    pub fn sun_path(&self) -> SunPath {
+        self.sunlight
+            .as_ref()
+            .map_or_else(SunPath::equinox, |light| light.path)
+    }
+
+    /// Repeat weather and internal gains every 24 hours. Each call consumes
     /// just the two target states. Restart with a new house and replay the inputs.
     pub fn step(&mut self, weather: Weather, controls: Controls) -> Result<Balance, RoomError> {
-        let second = (self.network.elapsed_s() + self.options.step_s) % 86400.0;
+        let second = match (&self.sunlight, weather) {
+            (Some(light), Weather::Historical(day)) if light.day.id == day.id => {
+                light.second_at_step(self.network.steps() + 1)
+            }
+            (Some(_), _) | (None, Weather::Historical(_)) => {
+                return Err(RoomError::InvalidInput(
+                    "weather changed without rebuilding house",
+                ));
+            }
+            (None, _) => (self.network.elapsed_s() + self.options.step_s) % 86400.0,
+        };
         let hour = second / 3600.0;
+        let radiation = self.sunlight.as_ref().map(|light| light.at(hour));
         let outdoor = weather.outdoor_c(hour);
         let wave = (TAU * (hour - 12.0) / 24.0).cos().max(0.0);
         let next = &mut self.next;
@@ -459,7 +499,7 @@ impl House {
             let incident = match (diffuse, opening.id) {
                 (true, ROOFLIGHT_ID) => pulse,
                 (true, _) => 0.0,
-                (false, _) => a.daylight.at(second),
+                (false, _) => a.daylight.at(second, radiation),
             };
             next.apertures[a.index] = incident;
             let input = &mut next.zones[a.zone];
@@ -477,7 +517,9 @@ impl House {
             } else if let Some(j) = p.opening {
                 next.apertures[j]
             } else {
-                p.solar.as_ref().map_or(0.0, |solar| solar.at(second))
+                p.solar
+                    .as_ref()
+                    .map_or(0.0, |solar| solar.at(second, radiation))
             };
             next.surfaces[index] = SurfaceInput {
                 outside_air_c: ambient,

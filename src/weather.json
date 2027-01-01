@@ -1,0 +1,59 @@
+[
+  {
+    "id": 120230715,
+    "city": "Lisbon",
+    "date": "2023-07-15",
+    "offset": 1,
+    "low": 17.8,
+    "high": 22.8
+  },
+  {
+    "id": 120230115,
+    "city": "Lisbon",
+    "date": "2023-01-15",
+    "offset": 0,
+    "low": 11.4,
+    "high": 13.4
+  },
+  {
+    "id": 320230715,
+    "city": "London",
+    "date": "2023-07-15",
+    "offset": 1,
+    "low": 14.8,
+    "high": 20.1
+  },
+  { "id": 320230115, "city": "London", "date": "2023-01-15", "offset": 0, "low": 2.7, "high": 7.8 },
+  {
+    "id": 220230715,
+    "city": "Dubai",
+    "date": "2023-07-15",
+    "offset": 4,
+    "low": 37.4,
+    "high": 45.0
+  },
+  {
+    "id": 220230115,
+    "city": "Dubai",
+    "date": "2023-01-15",
+    "offset": 4,
+    "low": 17.3,
+    "high": 25.7
+  },
+  {
+    "id": 420230715,
+    "city": "Stockholm",
+    "date": "2023-07-15",
+    "offset": 2,
+    "low": 11.9,
+    "high": 21.4
+  },
+  {
+    "id": 420230115,
+    "city": "Stockholm",
+    "date": "2023-01-15",
+    "offset": 1,
+    "low": 3.5,
+    "high": 4.8
+  }
+]
