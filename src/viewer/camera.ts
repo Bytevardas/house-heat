@@ -30,10 +30,10 @@ export function createCamera(mode: HouseView = 'exterior', house: HouseId = 'cou
   }
   if (house === 'river') {
     if (mode === 'exterior') {
-      target.set(0, 2.45, 0);
-      camera.position.set(15, 15, 24);
+      target.set(0, 3.24, 0);
+      camera.position.set(15, 15.3, 24);
       frameWidth = 29;
-      frameHeight = 20;
+      frameHeight = 21.8;
     } else if (mode === 'section') {
       target.set(0, 3.42, 0.3);
       camera.position.set(-30, target.y, target.z);

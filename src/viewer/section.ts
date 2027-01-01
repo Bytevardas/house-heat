@@ -12,7 +12,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 
-export function createSection(materials: ReadonlySet<Material>) {
+export function createSection(materials: ReadonlySet<Material>, waterline?: number) {
   const horizontal = new Plane(new Vector3(0, -1, 0));
   const planPlanes = [horizontal];
 
@@ -31,6 +31,18 @@ export function createSection(materials: ReadonlySet<Material>) {
   cap.visible = false;
   cap.frustumCulled = false;
 
+  // The river fills the entire cut below the illustrated waterline. Keep
+  // the submerged part of the site distinct from the timber section.
+  const submerged = new Mesh(new PlaneGeometry(26, 1), cap.material.clone());
+  submerged.material.color.set(0x397d78);
+  submerged.renderOrder = 2;
+  submerged.frustumCulled = false;
+  const centreHeight = 4;
+  if (waterline !== undefined) {
+    submerged.position.y = waterline - centreHeight - 0.5;
+    cap.add(submerged);
+  }
+
   function beforeRender(renderer: WebGLRenderer) {
     if (!cap.visible) return;
     // Signed counts keep overlapping solids filled. Three caches one operation
@@ -42,6 +54,7 @@ export function createSection(materials: ReadonlySet<Material>) {
 
   function setView(interior: boolean, planHeight: number | null) {
     cap.visible = interior;
+    submerged.visible = planHeight === null;
     const operation = interior ? IncrementWrapStencilOp : KeepStencilOp;
     for (const material of materials) {
       material.clippingPlanes = planHeight === null ? null : planPlanes;
@@ -64,10 +77,12 @@ export function createSection(materials: ReadonlySet<Material>) {
     // Bias 20 µm east so float32 rounding keeps coplanar faces on one side.
     camera.near = cutX - camera.position.x + 0.00002;
     camera.updateProjectionMatrix();
-    cap.position.set(cutX + 0.0001, 4, 0);
+    cap.position.set(cutX + 0.0001, centreHeight, 0);
   }
 
   function dispose() {
+    submerged.material.dispose();
+    submerged.geometry.dispose();
     cap.material.dispose();
     cap.geometry.dispose();
   }

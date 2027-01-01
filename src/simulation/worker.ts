@@ -1,3 +1,4 @@
+import { houses, type HouseId } from '../plan.ts';
 import wasmUrl from '../../thermal/target/wasm32-unknown-unknown/release/dayhouse_thermal.wasm?url';
 import { createSolver, type AirCell, type AirField, type Snapshot, type Solver } from './solver.ts';
 import { runIntervals, stepsPerDay, type Change } from './timeline.ts';
@@ -5,6 +6,7 @@ import { runIntervals, stepsPerDay, type Change } from './timeline.ts';
 export interface Request {
   id: number;
   weatherId: number;
+  houseId: HouseId;
   step: number;
   rewind: boolean;
   changes?: readonly Change[];
@@ -20,11 +22,11 @@ let solver: Solver | undefined;
 let sentCells = false;
 let changes: readonly Change[] = [];
 
-async function load(weatherId: number) {
+async function load(weatherId: number, houseId: HouseId) {
   const response = await fetch(wasmUrl);
   if (!response.ok) throw new Error(`Thermal model request failed (${response.status})`);
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
-  return createSolver(instance, weatherId);
+  return createSolver(instance, weatherId, houseId);
 }
 
 // A scrub preview may still contain later events. Validate ordering and both
@@ -46,11 +48,13 @@ function validateHistory(history: readonly Change[]) {
 async function simulate({
   id,
   weatherId,
+  houseId,
   step,
   rewind,
   changes: history,
 }: Request): Promise<Reply> {
   if (
+    !Object.hasOwn(houses, houseId) ||
     !Number.isSafeInteger(weatherId) ||
     !Number.isSafeInteger(id) ||
     typeof rewind !== 'boolean'
@@ -59,7 +63,8 @@ async function simulate({
   }
   if (!Number.isSafeInteger(step) || step < 0) throw new RangeError('Invalid simulation step');
   if (history !== undefined) validateHistory(history);
-  const house = (solver ??= await load(weatherId));
+  const house = (solver ??= await load(weatherId, houseId));
+  if (house.houseId !== houseId) throw new RangeError('House changed within a run');
   if (house.weatherId !== weatherId) throw new RangeError('Weather changed within a run');
   const midnight = house.step - (house.step % stepsPerDay);
   if (step < midnight) throw new RangeError('Seek before current day');

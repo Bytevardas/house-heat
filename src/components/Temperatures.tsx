@@ -1,3 +1,4 @@
+import { houses } from '../plan.ts';
 import {
   airColor,
   airGradient,
@@ -45,11 +46,13 @@ export default function Temperatures({
   onFloor,
 }: TemperatureProps) {
   const { rooms, coolingW, totalCoolingJ } = snapshot;
+  const house = houses[snapshot.houseId];
   const exterior = mode === 'exterior';
   const plan = mode === 'ground' || mode === 'upper';
-  const cut = mode === 'section' ? sectionAnchors(sectionX) : [];
+  const cut = mode === 'section' ? sectionAnchors(sectionX, house.id) : [];
   let warmest: RoomReading | undefined;
   for (const room of rooms) {
+    if (room.id === 'rv-attic') continue;
     if (plan && !onPlan(room.id, mode)) continue;
     if (mode === 'section' && !cut.some((anchor) => anchor.id === room.id)) continue;
     if (!warmest || room.airC > warmest.airC) warmest = room;
@@ -57,7 +60,7 @@ export default function Temperatures({
   const summary = plan ? 'Warmest mean' : mode === 'section' ? 'Warmest in cut' : 'Warmest air';
   const action =
     exterior && warmest
-      ? `Show ${roomNames[warmest.id]} on the ${floorOf(warmest.id)} floor`
+      ? `Show ${roomNames[warmest.id]} on the ${house.upper ? floorOf(warmest.id) + ' floor' : 'floor plan'}`
       : 'Inspect surfaces';
   const toggle = visible ? 'Hide temperatures' : 'Show temperatures';
 
@@ -73,7 +76,7 @@ export default function Temperatures({
 
   return (
     <aside
-      aria-label={exterior ? 'Temperatures' : 'Temperatures and airflow'}
+      aria-label={exterior || !house.airflow ? 'Temperatures' : 'Temperatures and airflow'}
       className="temperatures z-10 rounded-2xl bg-white/95 text-sm text-ink shadow-panel tabular-nums"
     >
       <button
@@ -120,7 +123,7 @@ export default function Temperatures({
             >
               <span className="block text-xs text-muted">
                 {summary}
-                {exterior && (
+                {exterior && house.upper && (
                   <span className="floor-name">
                     {' '}
                     · {warmest.id === 'cy-r06' ? 'Both' : floorOf(warmest.id)}
@@ -157,7 +160,7 @@ export default function Temperatures({
           </div>
         </>
       )}
-      {!exterior && (
+      {!exterior && house.airflow && (
         <button
           type="button"
           className="flow-toggle flex min-h-11 items-center justify-between gap-2 rounded-xl px-3 text-left font-semibold hover:bg-ink/5 aria-pressed:bg-ink aria-pressed:text-white"

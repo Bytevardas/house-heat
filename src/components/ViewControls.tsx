@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
-import { sectionRange, type HouseView } from '../viewer/scene.ts';
+import type { House } from '../plan.ts';
+import type { HouseView } from '../viewer/scene.ts';
 
 const layers = 'm2 8 10-5 10 5-10 5L2 8Zm0 5 10 5 10-5M2 17l10 5 10-5';
 const views = [
@@ -10,11 +11,12 @@ const views = [
 ] as const;
 
 interface ViewControlsProps {
+  house: House;
   mode: HouseView;
   onSelect: (mode: HouseView) => void;
 }
 
-export function ViewControls({ mode, onSelect }: ViewControlsProps) {
+export function ViewControls({ house, mode, onSelect }: ViewControlsProps) {
   return (
     <div
       role="group"
@@ -22,6 +24,8 @@ export function ViewControls({ mode, onSelect }: ViewControlsProps) {
       className="views absolute z-10 flex rounded-2xl bg-white/95 p-1 text-sm font-medium text-ink shadow-panel"
     >
       {views.map(({ id, label, icon }) => {
+        if (id === 'upper' && !house.upper) return null;
+        const single = id === 'ground' && !house.upper;
         const isFloor = id === 'ground' || id === 'upper';
         return (
           <button
@@ -29,7 +33,7 @@ export function ViewControls({ mode, onSelect }: ViewControlsProps) {
             type="button"
             className="flex h-11 items-center justify-center gap-2 rounded-xl px-3 whitespace-nowrap hover:bg-ink/5 aria-pressed:bg-ink aria-pressed:text-white"
             aria-pressed={mode === id}
-            aria-label={isFloor ? `${label} floor` : label}
+            aria-label={single ? 'Floor plan' : isFloor ? `${label} floor` : label}
             onClick={() => onSelect(id)}
           >
             <svg
@@ -47,8 +51,8 @@ export function ViewControls({ mode, onSelect }: ViewControlsProps) {
               {id === 'upper' && <path className="fill-current" d="m2 8 10-5 10 5-10 5Z" />}
             </svg>
             <span>
-              {label}
-              {isFloor && <span className="floor-label"> floor</span>}
+              {single ? 'Floor plan' : label}
+              {isFloor && !single && <span className="floor-label"> floor</span>}
             </span>
           </button>
         );
@@ -58,15 +62,17 @@ export function ViewControls({ mode, onSelect }: ViewControlsProps) {
 }
 
 export function SectionControl({
+  house,
   position,
   onChange,
 }: {
+  house: House;
   position: number;
   onChange: (value: number) => void;
 }) {
   const distance = Math.abs(position).toFixed(3);
   const direction = position < 0 ? 'west' : 'east';
-  const { min, max } = sectionRange;
+  const { min, max } = house.cut;
   const track: CSSProperties & { '--cut': string } = {
     '--cut': `${((position - min) / (max - min)) * 100}%`,
   };

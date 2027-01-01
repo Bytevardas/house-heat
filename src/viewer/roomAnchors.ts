@@ -1,4 +1,5 @@
 import { type OrthographicCamera, Vector3 } from 'three';
+import type { HouseId } from '../plan.ts';
 import type { RoomId } from '../rooms.ts';
 
 // Label positions in surveyed metres. Keep the main furnishings clear.
@@ -26,16 +27,28 @@ const sections: SectionAnchor[] = [
   { id: 'cy-r09', west: 1.46, east: 1.8, north: 1.85, height: 5.24 },
 ];
 
-export function sectionAnchors(sectionX: number) {
-  return sections.filter(({ west, east }) => sectionX >= west && sectionX < east);
+const riverSections: SectionAnchor[] = [
+  { id: 'rv-r01', west: -4.1, east: 1.29, north: 3.75, height: 4.16 },
+  { id: 'rv-r02', west: 1.41, east: 4.1, north: 3.75, height: 4.16 },
+  { id: 'rv-r03', west: -4.1, east: -0.69, north: 0.12, height: 4.16 },
+  { id: 'rv-r04', west: -0.57, east: 0.67, north: 0.12, height: 4.16 },
+  { id: 'rv-r05', west: 0.79, east: 4.1, north: 1.095, height: 4.16, widthM: 1.87 },
+  { id: 'rv-r06', west: 0.79, east: 4.1, north: -0.88, height: 4.16, widthM: 1.84 },
+  { id: 'rv-r07', west: -4.1, east: 4.1, north: -3.63, height: 4.16 },
+];
+
+export function sectionAnchors(sectionX: number, house: HouseId) {
+  const anchors = house === 'river' ? riverSections : sections;
+  return anchors.filter(({ west, east }) => sectionX >= west && sectionX < east);
 }
 
 export function positionAirMarkers(
   layer: HTMLElement,
   camera: OrthographicCamera,
   sectionX: number,
+  house: HouseId,
 ) {
-  const anchors = sectionAnchors(sectionX);
+  const anchors = sectionAnchors(sectionX, house);
   const { clientWidth: width, clientHeight: height } = layer;
   const scale = (width * camera.zoom) / (camera.right - camera.left);
   const point = new Vector3();

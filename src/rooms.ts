@@ -8,6 +8,14 @@ export const roomNames = {
   'cy-r07': 'Bedroom',
   'cy-r08': 'Shower',
   'cy-r09': 'Landing',
+  'rv-r01': 'Kitchen',
+  'rv-r02': 'Laundry',
+  'rv-r03': 'Bedroom',
+  'rv-r04': 'Passage',
+  'rv-r05': 'Bathroom',
+  'rv-r06': 'Workroom',
+  'rv-r07': 'Living',
+  'rv-attic': 'Roof void',
 };
 
 // Separate openings in one room can carry air in opposite directions.
@@ -87,7 +95,7 @@ export function floorOf(room: RoomId) {
 }
 
 export function onPlan(id: RoomId, floor: 'ground' | 'upper') {
-  return id === 'cy-r06' || floorOf(id) === floor;
+  return id !== 'rv-attic' && (id === 'cy-r06' || floorOf(id) === floor);
 }
 
 export function formatPower(watts: number) {

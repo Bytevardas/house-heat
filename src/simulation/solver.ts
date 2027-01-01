@@ -1,5 +1,5 @@
-import { plan } from '../plan.ts';
-import { isRoomId, roomNames, type RoomId } from '../rooms.ts';
+import { houses, type HouseId } from '../plan.ts';
+import { isRoomId, type RoomId } from '../rooms.ts';
 
 interface Room {
   id: RoomId;
@@ -66,11 +66,13 @@ export interface Conditions {
 }
 
 export interface Snapshot extends HouseReadings {
+  houseId: HouseId;
   conditions: Conditions;
   field: AirField;
 }
 
 export interface Solver {
+  readonly houseId: HouseId;
   readonly step: number;
   readonly weatherId: number;
   advance(steps: number, open: boolean, ac: boolean): void;
@@ -84,8 +86,7 @@ function requireValid(condition: unknown, field: string): asserts condition {
 
 // The numeric report is positional. Two patches can share both sides and
 // their normal, so the catalog must also match the order of the Rust arrays.
-const roomIds = Object.keys(roomNames).sort();
-const opaqueFaces = `
+const courtyardFaces = `
 hall-floor cy-r01 ground Down
 kitchen-floor cy-r02 ground Down
 living-floor cy-r03 ground Down
@@ -143,7 +144,70 @@ chimney-north cy-r09 outside North
   .trim()
   .split('\n');
 
+const riverFaces = `
+kitchen-floor rv-r01 outside Down
+laundry-floor rv-r02 outside Down
+bedroom-floor rv-r03 outside Down
+passage-floor rv-r04 outside Down
+bath-floor rv-r05 outside Down
+work-floor rv-r06 outside Down
+living-floor rv-r07 outside Down
+kitchen-ceiling rv-r01 rv-attic Up
+laundry-ceiling rv-r02 rv-attic Up
+bedroom-ceiling rv-r03 rv-attic Up
+passage-ceiling rv-r04 rv-attic Up
+bath-ceiling rv-r05 rv-attic Up
+work-ceiling rv-r06 rv-attic Up
+living-ceiling rv-r07 rv-attic Up
+kitchen-passage rv-r01 rv-r04 South
+kitchen-laundry rv-r01 rv-r02 East
+passage-bedroom rv-r04 rv-r03 West
+passage-bath rv-r04 rv-r05 East
+passage-work rv-r04 rv-r06 East
+passage-living rv-r04 rv-r07 South
+kitchen-bedroom rv-r01 rv-r03 South
+kitchen-bath rv-r01 rv-r05 South
+laundry-bath rv-r02 rv-r05 South
+bath-work rv-r05 rv-r06 South
+bedroom-living rv-r03 rv-r07 South
+work-living rv-r06 rv-r07 South
+living-entry rv-r07 outside South
+kitchen-exit rv-r01 outside North
+living-veranda-west rv-r07 outside South
+living-veranda-east rv-r07 outside South
+laundry-east rv-r02 outside East
+bath-east rv-r05 outside East
+work-east rv-r06 outside East
+living-east rv-r07 outside East
+kitchen-north rv-r01 outside North
+laundry-north rv-r02 outside North
+kitchen-west rv-r01 outside West
+bedroom-west rv-r03 outside West
+living-west rv-r07 outside West
+roof-west rv-attic outside Up
+roof-east rv-attic outside Up
+gable-north rv-attic outside North
+gable-south rv-attic outside South
+attic-west rv-attic outside West
+attic-east rv-attic outside East
+`
+  .trim()
+  .split('\n');
+
 const assemblyNormals: Record<string, string> = {
+  'rv-d01': 'South',
+  'rv-d02': 'North',
+  'rv-w01': 'South',
+  'rv-w02': 'South',
+  'rv-w03': 'East',
+  'rv-w04': 'East',
+  'rv-w05': 'East',
+  'rv-w06': 'East',
+  'rv-w07': 'North',
+  'rv-w08': 'North',
+  'rv-w09': 'West',
+  'rv-w10': 'West',
+  'rv-w11': 'West',
   'cy-d01': 'South',
   'cy-d08': 'South',
   'cy-d09': 'South',
@@ -163,7 +227,10 @@ const assemblyNormals: Record<string, string> = {
   'cy-w13': 'North',
 };
 
-function expectedCatalog() {
+function expectedCatalog(houseId: HouseId, opaqueFaces: string[]) {
+  const { plan } = houses[houseId];
+  const roomIds = plan.flatMap((level) => level.rooms).filter(isRoomId);
+  if (houseId === 'river') roomIds.push('rv-attic');
   const openings = plan.flatMap((storey) => storey.openings).sort(([a], [b]) => a.localeCompare(b));
   const links: string[] = [];
   const patches = [...opaqueFaces];
@@ -202,21 +269,33 @@ function expectedCatalog() {
     );
     return { id, insideId, outsideId, normal };
   });
-  return { links, patches, surfaces, closed: surfaces.filter((s) => !s.id.endsWith('-overlap')) };
+  // River's sliders align both panes completely when open.
+  const open = surfaces.filter((s) => houseId !== 'river' || !s.id.endsWith('-glass'));
+  const closed = surfaces.filter((s) => !s.id.endsWith('-overlap'));
+  return { roomIds, links, patches, surfaces, open, closed };
 }
 
-const catalog = expectedCatalog();
+const catalogs = {
+  courtyard: expectedCatalog('courtyard', courtyardFaces),
+  river: expectedCatalog('river', riverFaces),
+};
 
-function readCatalog(text: string) {
+function coolingCapacity(id: RoomId) {
+  if (id === 'cy-r03' || id === 'rv-r07') return 3500;
+  if (id === 'cy-r02' || id === 'cy-r07' || id === 'rv-r01' || id === 'rv-r03') return 2000;
+  return 0;
+}
+
+function readCatalog(text: string, houseId: HouseId) {
+  const catalog = catalogs[houseId];
+  const { roomIds } = catalog;
   const rows = text.trimEnd().split('\n');
+  requireValid(rows.shift() === `${houseId} 1`, 'survey revision');
   const rooms: Room[] = rows.splice(0, roomIds.length).map((row, i) => {
     const [id, watts, extra] = row.split(' ');
     const capacityW = Number(watts);
     requireValid(id && isRoomId(id) && id === roomIds[i], 'room ID');
-    requireValid(
-      watts && Number.isFinite(capacityW) && capacityW >= 0 && extra === undefined,
-      'capacity',
-    );
+    requireValid(watts && capacityW === coolingCapacity(id) && extra === undefined, 'capacity');
     return { id, capacityW };
   });
   requireValid(rooms.length === roomIds.length, 'room count');
@@ -242,7 +321,14 @@ function validTemperature(celsius: number) {
 }
 
 // Survey totals check the incoming layout independently of its resolution.
-const roomSizes: Record<RoomId, [areaM2: number, volumeM3: number]> = {
+const roomSizes: Record<Exclude<RoomId, 'rv-attic'>, [areaM2: number, volumeM3: number]> = {
+  'rv-r01': [5.39 * 3.2, 5.39 * 3.2 * 2.9],
+  'rv-r02': [2.69 * 3.2, 2.69 * 3.2 * 2.9],
+  'rv-r03': [3.41 * 3.83, 3.41 * 3.83 * 2.9],
+  'rv-r04': [1.24 * 3.83, 1.24 * 3.83 * 2.9],
+  'rv-r05': [3.31 * 1.87, 3.31 * 1.87 * 2.9],
+  'rv-r06': [3.31 * 1.84, 3.31 * 1.84 * 2.9],
+  'rv-r07': [8.2 * 3.43, 8.2 * 3.43 * 2.9],
   'cy-r01': [9.4832, 25.470271],
   'cy-r02': [13.9775, 38.904823],
   'cy-r03': [23.64912, 66.305577],
@@ -253,7 +339,7 @@ const roomSizes: Record<RoomId, [areaM2: number, volumeM3: number]> = {
   'cy-r08': [5.453, 15.548903],
   'cy-r09': [8.5504525, 23.206046],
 };
-const airCapacityPerM3 = 1223.5700831303368; // Courtyard dry air density × specific heat
+const airCapacityPerM3 = 1223.5700831303368; // Dry air density × specific heat
 
 function readCells(data: Float64Array, rooms: Room[]) {
   const cells: AirCell[] = [];
@@ -276,7 +362,13 @@ function constructed(weatherId: number) {
   return weatherId === 0 || weatherId === 1 || weatherId === 2;
 }
 
-function validateField(field: AirField, rooms: RoomReading[], step: number, weatherId: number) {
+function validateField(
+  field: AirField,
+  rooms: RoomReading[],
+  step: number,
+  weatherId: number,
+  houseId: HouseId,
+) {
   requireValid(field?.step === step, 'field step');
   const { cells, temperatures } = field;
   requireValid(
@@ -289,13 +381,14 @@ function validateField(field: AirField, rooms: RoomReading[], step: number, weat
   // After verifying a grid change, run include() on each AirMap::cells()
   // entry in native order (west, south, east, north in metres). Record
   // the unsigned result (layout >>> 0).toString(16) here.
-  const expectedBoundsHash = 0x580c1cf9;
+  const expectedBoundsHash = houseId === 'courtyard' ? 0x580c1cf9 : 0xbcc961cd;
   let layout = 2166136261;
   function include(metres: number) {
     layout = Math.imul(layout ^ Math.round(metres * 1e6), 16777619);
   }
   let index = 0;
   for (const room of rooms) {
+    if (room.id === 'rv-attic') continue;
     const [areaM2, volumeM3] = roomSizes[room.id];
     const capacityPerM2 = (volumeM3 * airCapacityPerM3) / areaM2;
     let area = 0;
@@ -356,13 +449,26 @@ function validateField(field: AirField, rooms: RoomReading[], step: number, weat
 
 // Use the same contract for the decoded Wasm report and the worker reply.
 // Check every expected slot, including holes in a malformed array.
-export function validateSnapshot(snapshot: Snapshot, step: number, weatherId: number) {
+export function validateSnapshot(
+  snapshot: Snapshot,
+  step: number,
+  weatherId: number,
+  houseId: HouseId,
+) {
+  requireValid(snapshot.houseId === houseId, 'house');
   validateConditions(snapshot.conditions, weatherId);
-  validateReadings(snapshot, step, weatherId);
-  validateField(snapshot.field, snapshot.rooms, step, weatherId);
+  validateReadings(snapshot, step, weatherId, houseId);
+  validateField(snapshot.field, snapshot.rooms, step, weatherId, houseId);
 }
 
-function validateReadings(snapshot: HouseReadings, step: number, weatherId: number) {
+function validateReadings(
+  snapshot: HouseReadings,
+  step: number,
+  weatherId: number,
+  houseId: HouseId,
+) {
+  const catalog = catalogs[houseId];
+  const { roomIds } = catalog;
   const initialEnergy = constructed(weatherId) ? null : 0;
   requireValid(snapshot?.step === step, 'step');
   const { rooms, surfaces, interval } = snapshot;
@@ -385,7 +491,7 @@ function validateReadings(snapshot: HouseReadings, step: number, weatherId: numb
   let energyJ = 0;
   for (const [i, id] of roomIds.entries()) {
     const room = rooms[i];
-    requireValid(room?.id === id && nonnegative(room.capacityW), 'room');
+    requireValid(room?.id === id && room.capacityW === coolingCapacity(id), 'room');
     requireValid(validTemperature(room.airC), 'air temperature');
     const { coolingW, totalCoolingJ } = room;
     if (!interval) {
@@ -409,7 +515,7 @@ function validateReadings(snapshot: HouseReadings, step: number, weatherId: numb
     'house cooling',
   );
 
-  const active = interval.open ? catalog.surfaces : catalog.closed;
+  const active = interval.open ? catalog.open : catalog.closed;
   requireValid(surfaces.length === active.length, 'active patch count');
   active.forEach(({ id, insideId, outsideId, normal }, i) => {
     const face = surfaces[i];
@@ -433,7 +539,9 @@ function readSnapshot(
   data: Float64Array,
   step: number,
   weatherId: number,
+  houseId: HouseId,
 ): HouseReadings {
+  const catalog = catalogs[houseId];
   requireValid(data[0] === step * 10 && data.every(Number.isFinite), 'readings');
   function value(index: number) {
     const entry = data[index];
@@ -472,8 +580,11 @@ function readSnapshot(
   catalog.surfaces.forEach((surface, i) => {
     const offset = start + 3 * i;
     const areaM2 = value(offset);
-    if (!open && surface.id.endsWith('-overlap')) {
-      requireValid(areaM2 === 0, 'inactive overlap');
+    const inactive = open
+      ? houseId === 'river' && surface.id.endsWith('-glass')
+      : surface.id.endsWith('-overlap');
+    if (inactive) {
+      requireValid(areaM2 === 0, 'inactive glazing');
       return;
     }
     active.push({ ...surface, areaM2, outsideC: value(offset + 1), insideC: value(offset + 2) });
@@ -526,10 +637,14 @@ function readConditions(values: Float64Array, id: number): Conditions {
   return conditions;
 }
 
-export function createSolver(instance: WebAssembly.Instance, weatherId = 0): Solver {
+export function createSolver(
+  instance: WebAssembly.Instance,
+  weatherId = 0,
+  houseId: HouseId = 'courtyard',
+): Solver {
   const {
     memory,
-    dayhouse_start: start,
+    dayhouse_start_house: start,
     dayhouse_catalog_len: catalogLength,
     dayhouse_advance: advance,
     dayhouse_rewind: rewind,
@@ -553,10 +668,10 @@ export function createSolver(instance: WebAssembly.Instance, weatherId = 0): Sol
     'exports',
   );
 
-  const pointer = start(weatherId);
+  const pointer = start(weatherId, houseId === 'river' ? 1 : 0);
   requireValid(pointer > 0, 'initialization');
   const bytes = new Uint8Array(memory.buffer, pointer, catalogLength());
-  const rooms = readCatalog(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  const rooms = readCatalog(new TextDecoder('utf-8', { fatal: true }).decode(bytes), houseId);
   let layout: readonly AirCell[] | undefined;
   let step = 0;
 
@@ -569,6 +684,7 @@ export function createSolver(instance: WebAssembly.Instance, weatherId = 0): Sol
 
   return {
     weatherId,
+    houseId,
     get step() {
       return step;
     },
@@ -584,14 +700,19 @@ export function createSolver(instance: WebAssembly.Instance, weatherId = 0): Sol
       step = midnight;
     },
     snapshot() {
-      const report = readSnapshot(rooms, values(snapshot()), step, weatherId);
-      validateReadings(report, step, weatherId);
+      const report = readSnapshot(rooms, values(snapshot()), step, weatherId, houseId);
+      validateReadings(report, step, weatherId, houseId);
       layout ??= readCells(values(cells()), rooms);
       const samples = values(field());
       requireValid(samples[0] === step, 'field step');
       const air = { step, cells: layout, temperatures: samples.slice(1) };
-      validateField(air, report.rooms, step, weatherId);
-      return { ...report, field: air, conditions: readConditions(values(conditions()), weatherId) };
+      validateField(air, report.rooms, step, weatherId, houseId);
+      return {
+        ...report,
+        houseId,
+        field: air,
+        conditions: readConditions(values(conditions()), weatherId),
+      };
     },
   };
 }

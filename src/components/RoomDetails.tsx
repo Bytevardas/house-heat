@@ -48,12 +48,17 @@ const opposite = {
 function surfaceName(surface: SurfaceReading, inside: boolean) {
   const { normal, id } = surface;
   const direction = inside ? normal : opposite[normal];
+  if (surface.insideId === 'rv-attic' && normal === 'up')
+    return id === 'roof-west' ? 'West roof slope' : 'East roof slope';
+  if (surface.outsideId === 'rv-attic') return 'Timber ceiling';
+  if (direction === 'down' && surface.outsideId === 'outside') return 'Suspended floor';
   if (direction === 'down') return 'Floor';
   const position =
     direction === 'up' ? 'Rooflight' : direction[0]?.toUpperCase() + direction.slice(1);
   if (id.endsWith('-overlap')) return `${position} stacked glass`;
   if (id.endsWith('-glass')) return `${position} glass`;
-  if (id === 'cy-d01-frame') return 'Entrance door';
+  if (id === 'rv-d02-frame') return 'Kitchen door';
+  if (id === 'cy-d01-frame' || id === 'rv-d01-frame') return 'Entrance door';
   if (id.endsWith('-frame')) return `${position} frame`;
   return direction === 'up' ? 'Ceiling' : `${position} wall`;
 }
@@ -277,11 +282,17 @@ export default function RoomDetails({
               type="button"
               onClick={() => {
                 onSelect(null);
-                onFloor(floorOf(room.id));
+                onFloor(room.id === 'rv-attic' ? 'section' : floorOf(room.id));
               }}
               className="min-h-11 rounded-xl bg-ink px-3 text-white"
             >
-              View {floorOf(room.id)} floor ↗
+              View{' '}
+              {room.id === 'rv-attic'
+                ? 'section'
+                : snapshot.houseId === 'river'
+                  ? 'floor plan'
+                  : floorOf(room.id) + ' floor'}{' '}
+              ↗
             </button>
           </div>
           {airflow && <OpeningRates field={airflow} room={room.id} open={open} />}
@@ -329,9 +340,12 @@ export default function RoomDetails({
           ))}
           <p className="mt-4 text-xs leading-relaxed text-muted">
             Choose a room to compare modelled surface temperatures. The plans estimate local air
-            temperature in height-averaged columns up to 45 cm wide, assuming prescribed mixing. The
-            same stair spans both floors. AC targets a 25 °C room average where fitted. Cooling is
-            sensible heat removed. Electricity use is unknown.
+            temperature in height-averaged columns up to 45 cm wide, assuming prescribed mixing.{' '}
+            {snapshot.houseId === 'courtyard'
+              ? 'The same stair spans both floors.'
+              : 'The ventilated roof void has one separate air temperature.'}{' '}
+            AC targets a 25 °C room average where fitted. Cooling is sensible heat removed.
+            Electricity use is unknown.
           </p>
         </>
       )}

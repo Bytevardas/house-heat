@@ -14,8 +14,6 @@ import { createStoreyDisplay } from './storeys.ts';
 export type Ventilation = 'closed' | 'open';
 export type HouseView = 'exterior' | 'ground' | 'upper' | 'section';
 
-export const sectionRange = houses.courtyard.cut;
-
 export interface PlanFrame {
   width: number;
   height: number;
@@ -40,6 +38,7 @@ export interface View {
   zoom: (factor: number) => void;
   reset: () => void;
   resetPlan: () => void;
+  afterDraw: (listener: () => void) => () => void;
   dispose: () => void;
 }
 
@@ -73,7 +72,7 @@ export async function createView(
 
   const scene = new Scene();
   const storeys = createStoreyDisplay(house.storeys);
-  const section = createSection(house.materials);
+  const section = createSection(house.materials, design.waterline);
   const airMap = createAirMap();
   const lines = createFlowLines();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -96,6 +95,7 @@ export async function createView(
   let cutX: number | null = null;
   let frame: number | null = null;
   let disposed = false;
+  let afterDraw: (() => void) | null = null;
   let resizePending = true;
   let markers: HTMLElement | null = null;
   let projectionChanged = true;
@@ -119,7 +119,7 @@ export async function createView(
   function updateMarkers() {
     if (markers && cutX !== null) {
       markers.hidden = false;
-      positionAirMarkers(markers, cameras.camera, cutX);
+      positionAirMarkers(markers, cameras.camera, cutX, design.id);
     }
     projectionChanged = false;
   }
@@ -182,6 +182,9 @@ export async function createView(
       updateMarkers();
       canvas.ariaBusy = null;
     }
+    const notify = afterDraw;
+    afterDraw = null;
+    notify?.();
   }
 
   function setView(next: HouseView, sectionX: number) {
@@ -288,6 +291,13 @@ export async function createView(
 
   return {
     canvas,
+    afterDraw(listener) {
+      afterDraw = listener;
+      requestDraw();
+      return () => {
+        afterDraw = null;
+      };
+    },
     observePlan(listener) {
       observerPlan = listener;
       if (!resizePending && !projectionChanged) listener(planFrame);

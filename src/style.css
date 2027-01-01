@@ -206,13 +206,14 @@
     padding: 0;
   }
   main:has(.views) .house-heading h1 {
-    display: none;
+    font-size: 1.0625rem;
+    line-height: 1.1;
   }
   .house-heading {
     top: 0.5rem;
   }
   .location {
-    margin-top: 0;
+    margin-top: -0.25rem;
     font-size: 0.75rem;
   }
   main:has(.views) .model {
@@ -735,10 +736,10 @@ canvas:focus-visible[aria-describedby='probe-help']:not([aria-busy='true'])
     top: 0.25rem;
   }
   .views {
-    inset: 3.25rem 3.6% auto;
+    inset: 4rem 3.6% auto;
   }
   .temperatures {
-    margin-top: 6.875rem;
+    margin-top: 7.5rem;
   }
 }
 @media (width < 23rem) {
@@ -759,4 +760,11 @@ canvas:focus-visible[aria-describedby='probe-help']:not([aria-busy='true'])
     width: 2.25rem;
     height: 2.5rem;
   }
+}
+
+main[data-preparing] {
+  position: fixed;
+  inset: 0;
+  visibility: hidden;
+  z-index: -1;
 }

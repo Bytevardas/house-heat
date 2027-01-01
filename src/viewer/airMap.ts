@@ -35,14 +35,29 @@ function contains(cell: AirCell, east: number, north: number) {
   return east >= cell.west && east <= cell.east && north >= cell.south && north <= cell.north;
 }
 
+// Solid furniture intersecting each plan cut, in east/north metres.
+// These prevent probing the stencil fill without removing air from the solver.
+const courtyardMasks = {
+  ground: [[1.68, 0.88, 2.29, 1.55]],
+  upper: [[-3.968, 3.37, -3.86, 4.055]],
+} as const;
+const riverMasks = [
+  [-4.07, 2.225, -3.429, 2.89], // fridge
+  [-4.04, -1.746, -1.89, -1.177], // wardrobe
+  [1.27, 1, 1.33, 2.02], // bathroom return
+  [3.119, 0.996, 4.097, 1.047], // shower
+  [3.085, 2.007, 4.084, 2.03],
+  [3.541, 2.16, 4.05, 2.99], // pantry
+  [2.496, 0.16, 2.912, 0.198], // mirror
+  [2.505, 0.01, 3.492, 0.04], // pinboard
+] as const;
+
 function sampler(tiles: Tile[], floor: Plan): AirSample {
+  const masks = tiles[0]?.cell.id.startsWith('rv-') ? riverMasks : courtyardMasks[floor];
   return (east, north) => {
-    // The plan cut passes through the fridge and the shower privacy fin.
-    // These display exclusions do not remove air from the physical model.
-    if (floor === 'ground' && east >= 1.68 && east <= 2.29 && north >= 0.88 && north <= 1.55)
-      return null;
-    if (floor === 'upper' && east >= -3.968 && east <= -3.86 && north >= 3.37 && north <= 4.055)
-      return null;
+    for (const [x0, y0, x1, y1] of masks) {
+      if (east >= x0 && east <= x1 && north >= y0 && north <= y1) return null;
+    }
     const tile = tiles.find(({ cell }) => contains(cell, east, north));
     if (!tile) return null;
     const { cell, centre, sw, se, ne, nw } = tile;

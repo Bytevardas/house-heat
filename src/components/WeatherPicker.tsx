@@ -8,6 +8,7 @@ const dates = [...new Set(weatherDays.map(dayLabel))];
 
 interface PickerProps {
   day: WeatherDay;
+  historyDays: number;
   loading?: WeatherDay;
   rejected: WeatherDay | null;
   onDismiss: () => void;
@@ -29,6 +30,7 @@ function sunlight({ sunrise, sunset, east, north, up }: Conditions) {
 
 export default function WeatherPicker({
   day,
+  historyDays,
   loading,
   rejected,
   onDismiss,
@@ -131,9 +133,9 @@ export default function WeatherPicker({
           </button>
         </div>
         <p id="weather-reset" className="text-xs leading-relaxed text-muted">
-          Historical days start after 13 days of local weather with exterior openings shut and AC
-          off. Switching keeps the time and applies your settings from midnight on day 1. Weather
-          repeats daily.
+          Historical days start after {historyDays === 1 ? 'one day' : `${historyDays} days`} of
+          local weather with exterior openings shut and AC off. Switching keeps the time and applies
+          your settings from midnight on day 1. Weather repeats daily.
         </p>
         <div className="my-4 grid grid-cols-[auto_1fr_1fr] items-center gap-1.5 tabular-nums">
           <div className="sticky top-0 z-10 col-span-full grid grid-cols-subgrid bg-white py-2 text-xs">

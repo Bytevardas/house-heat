@@ -1,3 +1,4 @@
+import type { HouseId } from '../plan.ts';
 import { useLayoutEffect, useReducer, useRef } from 'react';
 import {
   clockAt,
@@ -92,6 +93,7 @@ interface Goal {
 }
 
 function connect(
+  houseId: HouseId,
   weatherId: number,
   publish: (snapshot: Snapshot, seek: number) => void,
   fail: (reason: string) => void,
@@ -111,6 +113,7 @@ function connect(
     const revised = latest.changes !== sent?.changes;
     const request: Request = {
       id: ++id,
+      houseId,
       weatherId,
       step: latest.step,
       changes: revised ? latest.changes : undefined,
@@ -137,7 +140,7 @@ function connect(
       if (!cells) return fail('Missing air cells');
       const snapshot = { ...data.snapshot, field: { ...data.snapshot?.field, cells } };
       try {
-        validateSnapshot(snapshot, sent.step, weatherId);
+        validateSnapshot(snapshot, sent.step, weatherId, houseId);
       } catch (error) {
         return fail(String(error));
       }
@@ -161,8 +164,13 @@ function connect(
   };
 }
 
-export function useSimulation(enabled: boolean) {
-  const [session, dispatch] = useReducer(update, initial);
+export function useSimulation(
+  enabled: boolean,
+  houseId: HouseId = 'courtyard',
+  day: WeatherDay = initial.run.day,
+  start: Timeline = initialTime,
+) {
+  const [session, dispatch] = useReducer(update, { ...initial, run: { day }, time: start });
   const { time, snapshot, run, pending, status } = session;
   const active = status === 'error' ? null : run;
   const candidate = pending?.run;
@@ -192,13 +200,14 @@ export function useSimulation(enabled: boolean) {
     for (const key of [active, candidate]) {
       if (!key || workers.has(key)) continue;
       const fail = (reason: string) => {
-        console.error('Could not simulate Courtyard House', reason);
+        console.error('Could not simulate', houseId, reason);
         dispatch({ type: 'failed', run: key });
       };
       try {
         workers.set(
           key,
           connect(
+            houseId,
             key.day.id,
             (snapshot, seek) => dispatch({ type: 'publish', run: key, snapshot, seek }),
             fail,
@@ -208,7 +217,7 @@ export function useSimulation(enabled: boolean) {
         fail(String(error));
       }
     }
-  }, [enabled, active, candidate]);
+  }, [enabled, active, candidate, houseId]);
 
   useLayoutEffect(() => {
     clients.current.get(run)?.request({ step, seek, changes });
@@ -248,6 +257,7 @@ export function useSimulation(enabled: boolean) {
   return {
     status: pending ? 'loading' : status,
     day: run.day,
+    time,
     loadingDay: candidate?.day,
     rejected: session.rejected,
     dismissRejection: () => dispatch({ type: 'dismissRejection' }),
