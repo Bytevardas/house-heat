@@ -4,6 +4,7 @@ import { runIntervals, stepsPerDay, type Change } from './timeline.ts';
 
 export interface Request {
   id: number;
+  weatherId: number;
   step: number;
   rewind: boolean;
   changes?: readonly Change[];
@@ -19,11 +20,11 @@ let solver: Solver | undefined;
 let sentCells = false;
 let changes: readonly Change[] = [];
 
-async function load() {
+async function load(weatherId: number) {
   const response = await fetch(wasmUrl);
   if (!response.ok) throw new Error(`Thermal model request failed (${response.status})`);
   const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
-  return createSolver(instance);
+  return createSolver(instance, weatherId);
 }
 
 // A scrub preview may still contain later events. Validate ordering and both
@@ -42,13 +43,24 @@ function validateHistory(history: readonly Change[]) {
   }
 }
 
-async function simulate({ id, step, rewind, changes: history }: Request): Promise<Reply> {
-  if (!Number.isSafeInteger(id) || typeof rewind !== 'boolean') {
+async function simulate({
+  id,
+  weatherId,
+  step,
+  rewind,
+  changes: history,
+}: Request): Promise<Reply> {
+  if (
+    !Number.isSafeInteger(weatherId) ||
+    !Number.isSafeInteger(id) ||
+    typeof rewind !== 'boolean'
+  ) {
     throw new TypeError('Invalid simulation request');
   }
   if (!Number.isSafeInteger(step) || step < 0) throw new RangeError('Invalid simulation step');
   if (history !== undefined) validateHistory(history);
-  const house = (solver ??= await load());
+  const house = (solver ??= await load(weatherId));
+  if (house.weatherId !== weatherId) throw new RangeError('Weather changed within a run');
   const midnight = house.step - (house.step % stepsPerDay);
   if (step < midnight) throw new RangeError('Seek before current day');
   if (step < house.step || (rewind && house.step > midnight)) house.rewind();

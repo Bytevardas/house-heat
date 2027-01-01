@@ -9,6 +9,7 @@ import {
   MeshStandardMaterial,
   type Scene,
 } from 'three';
+import type { Conditions } from '../simulation/solver.ts';
 import { equinoxSun } from '../day.ts';
 
 ColorManagement.legacyMode = false;
@@ -22,12 +23,15 @@ const interiorFill = new Color(0xffe6c6);
 
 export type Lighting = ReturnType<typeof lightingAt>;
 
-export function lightingAt(minutes: number) {
-  const direction = equinoxSun(minutes, 38.72);
+export function lightingAt(minutes: number, conditions?: Conditions) {
+  const direction = conditions
+    ? { east: conditions.east, up: conditions.up, south: -conditions.north }
+    : equinoxSun(minutes, 38.72);
+  const strength = conditions?.weatherId ? Math.min(1, conditions.directNormal / 600) : 1;
   const day = MathUtils.smoothstep(direction.up, -0.22, 0.22);
   const highSun = MathUtils.smoothstep(direction.up, 0, 0.5);
   const sky = new Color().lerpColors(nightSky, twilight, day).lerp(daySky, highSun);
-  return { direction, day, highSun, sky: sky.getStyle() };
+  return { direction, day, highSun, strength, sky: sky.getStyle() };
 }
 
 export function createLighting(
@@ -121,12 +125,12 @@ export function createLighting(
     fill.shadow.needsUpdate = true;
   }
 
-  function update({ direction, day, highSun }: Lighting, mapVisible: boolean) {
+  function update({ direction, day, highSun, strength }: Lighting, mapVisible: boolean) {
     if (mapped !== mapVisible) setNeutral(mapVisible);
     mapped = mapVisible;
     const { east, up, south } = direction;
     sun.position.set(east, up, south).multiplyScalar(30);
-    sun.intensity = MathUtils.smoothstep(up, 0, 0.32);
+    sun.intensity = strength * MathUtils.smoothstep(up, 0, 0.32);
     sun.visible = up > 0 && !mapped;
     sun.color.set(0xff9a54).lerp(noonSun, highSun);
     sun.shadow.needsUpdate = true;

@@ -184,7 +184,8 @@ export default function RoomDetails({
     >
       <div className="sticky top-0 z-10 flex min-h-14 items-center justify-between bg-white">
         <span className="text-xs text-muted">
-          Day {day} · {formatTime(minute)}:{String(second).padStart(2, '0')} solar
+          Day {day} · {formatTime(minute)}:{String(second).padStart(2, '0')}{' '}
+          {snapshot.conditions.weatherId ? 'local' : 'solar'}
         </span>
         <button
           type="button"

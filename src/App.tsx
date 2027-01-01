@@ -8,6 +8,7 @@ import Playback from './components/Playback.tsx';
 import RoomDetails from './components/RoomDetails.tsx';
 import Temperatures from './components/Temperatures.tsx';
 import { SectionControl, ViewControls } from './components/ViewControls.tsx';
+import { dayLabel } from './weather.ts';
 import type { RoomId } from './rooms.ts';
 import { useAirflow } from './simulation/useAirflow.ts';
 import { useSimulation } from './simulation/useSimulation.ts';
@@ -27,7 +28,7 @@ export default function App() {
   const [inspection, setInspection] = useState<RoomId | 'all' | null>(null);
   const view = viewer.status === 'ready' ? viewer.view : null;
   const simulation = useSimulation(view !== null);
-  const { snapshot, status, playback } = simulation;
+  const { snapshot, status, playback, conditions } = simulation;
   const plan = mode === 'ground' || mode === 'upper';
   const effectiveOpen = snapshot?.interval?.open ?? false;
   const airflow = useAirflow(
@@ -40,7 +41,7 @@ export default function App() {
   const field = plan && showTemperatures && snapshot ? snapshot.field : null;
   const ventilation = simulation.open ? 'open' : 'closed';
   const minute = playback.minute + playback.second / 60;
-  const lighting = useMemo(() => lightingAt(minute), [minute]);
+  const lighting = useMemo(() => lightingAt(minute, conditions), [minute, conditions]);
   // The sky passes through mid-grey at twilight. Use full contrast there.
   const textColor =
     lighting.day < 0.23 ? 'text-white' : lighting.day < 0.42 ? 'text-black' : 'text-ink';
@@ -130,10 +131,11 @@ export default function App() {
               <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z" />
               <circle cx="12" cy="10" r="2.5" />
             </svg>
-            Lisbon, Portugal <span>·</span> March equinox
+            {simulation.day.city} · {dayLabel(simulation.day)}
+            {conditions && <span>· {conditions.outdoorC.toFixed(1)} °C</span>}
           </p>
         </div>
-        {camera && <Compass bearing={camera.bearing} />}
+        {camera && <Compass bearing={camera.bearing} sun={conditions} />}
       </div>
 
       {view && <ViewControls mode={mode} onSelect={setMode} />}

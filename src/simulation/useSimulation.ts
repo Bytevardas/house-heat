@@ -9,6 +9,9 @@ import {
 } from './timeline.ts';
 import { validateSnapshot, type AirCell, type Snapshot } from './solver.ts';
 import type { Reply, Request } from './worker.ts';
+import { demo, weatherDays } from '../weather.ts';
+
+const day = weatherDays[0] ?? demo;
 
 interface Session {
   time: Timeline;
@@ -58,6 +61,7 @@ interface Goal {
 }
 
 function connect(
+  weatherId: number,
   publish: (snapshot: Snapshot, seek: number) => void,
   fail: (reason: string) => void,
 ) {
@@ -76,6 +80,7 @@ function connect(
     const revised = latest.changes !== sent?.changes;
     const request: Request = {
       id: ++id,
+      weatherId,
       step: latest.step,
       changes: revised ? latest.changes : undefined,
       rewind: revised && latest.seek !== sent?.seek,
@@ -101,7 +106,7 @@ function connect(
       if (!cells) return fail('Missing air cells');
       const snapshot = { ...data.snapshot, field: { ...data.snapshot?.field, cells } };
       try {
-        validateSnapshot(snapshot, sent.step);
+        validateSnapshot(snapshot, sent.step, weatherId);
       } catch (error) {
         return fail(String(error));
       }
@@ -144,6 +149,7 @@ export function useSimulation(enabled: boolean) {
     }
     try {
       client.current = connect(
+        day.id,
         (snapshot, seek) => dispatch({ type: 'publish', generation, snapshot, seek }),
         fail,
       );
@@ -188,6 +194,8 @@ export function useSimulation(enabled: boolean) {
   const restart = () => dispatch({ type: 'restart' });
   return {
     status,
+    day,
+    conditions: snapshot?.conditions,
     snapshot: status === 'ready' ? snapshot : null,
     open: time.open,
     ac: time.ac,
@@ -200,6 +208,9 @@ export function useSimulation(enabled: boolean) {
       playing,
       speed: time.speed,
       disabled: status !== 'ready',
+      solar: day.id === 0,
+      sunrise: snapshot?.conditions.sunrise ?? 6,
+      sunset: snapshot?.conditions.sunset ?? 18,
       onSeek: (minute: number) => dispatch({ type: 'seek', minute }),
       onPlay: () => dispatch({ type: playing ? 'pause' : 'play', nowMs: performance.now() }),
       onSpeed: (speed: number) => dispatch({ type: 'speed', speed, nowMs: performance.now() }),

@@ -16,7 +16,7 @@ thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
 }
 
-/// Only the current solar day is seekable. Leave the immutable daylight tables,
+/// Only the current day is seekable. Leave the immutable daylight tables,
 /// geometry and scratch inputs where they are when restoring its left endpoint.
 struct Midnight {
     network: Network,
@@ -37,7 +37,7 @@ struct Session {
 
 impl Session {
     fn new(weather: Weather) -> Result<Self, RoomError> {
-        let house = House::new(Options::default())?;
+        let house = House::for_weather(Options::default(), weather)?;
         let air = AirMap::new(&house)?;
         let catalog = catalog(&house)?;
         let midnight = Midnight {
@@ -105,6 +105,36 @@ impl Session {
         self.readings.clear();
         self.readings.push(self.air.steps() as f64);
         self.readings.extend_from_slice(self.air.temperatures_c());
+        self.readings.as_ptr()
+    }
+
+    fn conditions(&mut self) -> *const f64 {
+        let hour = (self.house.network.elapsed_s() % 86400.0) / 3600.0;
+        let path = self.house.sun_path();
+        let [east, north, up] = path.direction(hour);
+        let [rise, set] = path.daylight_hours();
+        let id = match self.weather {
+            Weather::Historical(day) => day.id,
+            Weather::Equinox => 0,
+            Weather::Warm => 1,
+            Weather::Cool => 2,
+            Weather::Diffuse => unreachable!("native reference only"),
+        };
+        let beam = self.house.sunlight.as_ref().map_or_else(
+            || super::solar::equinox_beam(hour),
+            |light| light.at(hour).direct_normal,
+        );
+        self.readings.clear();
+        self.readings.extend([
+            f64::from(id),
+            self.weather.outdoor_c(hour),
+            east,
+            north,
+            up,
+            rise,
+            set,
+            beam,
+        ]);
         self.readings.as_ptr()
     }
 
@@ -210,6 +240,12 @@ pub extern "C" fn dayhouse_start(weather: f64) -> *const u8 {
         0.0 => Weather::Equinox,
         1.0 => Weather::Warm,
         2.0 => Weather::Cool,
+        id if id.fract() == 0.0 => {
+            let Some(day) = super::weather::Day::find(id as u32) else {
+                return std::ptr::null();
+            };
+            Weather::Historical(day)
+        }
         _ => return std::ptr::null(),
     };
     let Ok(session) = Session::new(weather) else {
@@ -272,7 +308,12 @@ pub extern "C" fn dayhouse_field() -> *const f64 {
     SESSION.with_borrow_mut(|slot| slot.as_mut().map_or(std::ptr::null(), Session::field))
 }
 
-// All three reports above reuse one buffer. Its length is in f64 values.
+#[unsafe(no_mangle)]
+pub extern "C" fn dayhouse_conditions() -> *const f64 {
+    SESSION.with_borrow_mut(|slot| slot.as_mut().map_or(std::ptr::null(), Session::conditions))
+}
+
+// All reports above reuse one buffer. Its length is in f64 values.
 #[unsafe(no_mangle)]
 pub extern "C" fn dayhouse_snapshot_len() -> usize {
     SESSION.with_borrow(|slot| slot.as_ref().map_or(0, |s| s.readings.len()))

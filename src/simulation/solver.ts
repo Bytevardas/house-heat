@@ -54,12 +54,25 @@ interface HouseReadings extends Cooling {
   surfaces: SurfaceReading[];
 }
 
+export interface Conditions {
+  weatherId: number;
+  outdoorC: number;
+  east: number;
+  north: number;
+  up: number;
+  sunrise: number;
+  sunset: number;
+  directNormal: number;
+}
+
 export interface Snapshot extends HouseReadings {
+  conditions: Conditions;
   field: AirField;
 }
 
 export interface Solver {
   readonly step: number;
+  readonly weatherId: number;
   advance(steps: number, open: boolean, ac: boolean): void;
   rewind(): void;
   snapshot(): Snapshot;
@@ -338,7 +351,8 @@ function validateField(field: AirField, rooms: RoomReading[], step: number) {
 
 // Use the same contract for the decoded Wasm report and the worker reply.
 // Check every expected slot, including holes in a malformed array.
-export function validateSnapshot(snapshot: Snapshot, step: number) {
+export function validateSnapshot(snapshot: Snapshot, step: number, weatherId: number) {
+  validateConditions(snapshot.conditions, weatherId);
   validateReadings(snapshot, step);
   validateField(snapshot.field, snapshot.rooms, step);
 }
@@ -460,13 +474,52 @@ function readSnapshot(rooms: Room[], data: Float64Array, step: number): HouseRea
   };
 }
 
-export function createSolver(instance: WebAssembly.Instance): Solver {
+function validateConditions(value: Conditions, weatherId: number) {
+  const { east, north, up, sunrise, sunset, outdoorC, directNormal } = value;
+  requireValid(
+    value.weatherId === weatherId &&
+      Number.isFinite(outdoorC) &&
+      outdoorC >= -90 &&
+      outdoorC <= 60 &&
+      [east, north, up, sunrise, sunset].every(Number.isFinite) &&
+      Math.abs(Math.hypot(east, north, up) - 1) < 1e-9 &&
+      sunrise > 0 &&
+      sunrise < sunset &&
+      sunset < 24 &&
+      nonnegative(directNormal),
+    'weather',
+  );
+}
+
+function readConditions(values: Float64Array, id: number): Conditions {
+  requireValid(values.length === 8, 'weather report');
+  function value(index: number) {
+    const entry = values[index];
+    requireValid(entry !== undefined, 'weather index');
+    return entry;
+  }
+  const conditions = {
+    weatherId: value(0),
+    outdoorC: value(1),
+    east: value(2),
+    north: value(3),
+    up: value(4),
+    sunrise: value(5),
+    sunset: value(6),
+    directNormal: value(7),
+  };
+  validateConditions(conditions, id);
+  return conditions;
+}
+
+export function createSolver(instance: WebAssembly.Instance, weatherId = 0): Solver {
   const {
     memory,
     dayhouse_start: start,
     dayhouse_catalog_len: catalogLength,
     dayhouse_advance: advance,
     dayhouse_rewind: rewind,
+    dayhouse_conditions: conditions,
     dayhouse_snapshot: snapshot,
     dayhouse_cells: cells,
     dayhouse_field: field,
@@ -478,6 +531,7 @@ export function createSolver(instance: WebAssembly.Instance): Solver {
       typeof catalogLength === 'function' &&
       typeof advance === 'function' &&
       typeof rewind === 'function' &&
+      typeof conditions === 'function' &&
       typeof snapshot === 'function' &&
       typeof cells === 'function' &&
       typeof field === 'function' &&
@@ -485,7 +539,7 @@ export function createSolver(instance: WebAssembly.Instance): Solver {
     'exports',
   );
 
-  const pointer = start(0); // Weather::Equinox
+  const pointer = start(weatherId);
   requireValid(pointer > 0, 'initialization');
   const bytes = new Uint8Array(memory.buffer, pointer, catalogLength());
   const rooms = readCatalog(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
@@ -500,6 +554,7 @@ export function createSolver(instance: WebAssembly.Instance): Solver {
   };
 
   return {
+    weatherId,
     get step() {
       return step;
     },
@@ -522,7 +577,7 @@ export function createSolver(instance: WebAssembly.Instance): Solver {
       requireValid(samples[0] === step, 'field step');
       const air = { step, cells: layout, temperatures: samples.slice(1) };
       validateField(air, report.rooms, step);
-      return { ...report, field: air };
+      return { ...report, field: air, conditions: readConditions(values(conditions()), weatherId) };
     },
   };
 }

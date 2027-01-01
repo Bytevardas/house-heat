@@ -55,11 +55,11 @@
   background: linear-gradient(
       90deg,
       #586989,
-      #9eabc4 18%,
-      #ffc38c 26%,
-      #ffb043 50%,
-      #ffa565 74%,
-      #a392af 82%,
+      #9eabc4 calc(var(--sunrise) - 4.167%),
+      #ffc38c var(--sunrise),
+      #ffb043 calc((var(--sunrise) + var(--sunset)) / 2),
+      #ffa565 var(--sunset),
+      #a392af calc(var(--sunset) + 4.167%),
       #586989
     )
     center / 100% 7px no-repeat;

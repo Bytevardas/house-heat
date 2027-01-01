@@ -1,6 +1,10 @@
+import type { CSSProperties } from 'react';
 import { formatTime } from '../day.ts';
 
 interface PlaybackProps {
+  solar: boolean;
+  sunrise: number;
+  sunset: number;
   minute: number;
   second: number;
   day: number;
@@ -16,6 +20,9 @@ interface PlaybackProps {
 
 export default function Playback({
   minute,
+  solar,
+  sunrise,
+  sunset,
   second,
   day,
   pending,
@@ -27,6 +34,10 @@ export default function Playback({
   onSpeed,
   onRestart,
 }: PlaybackProps) {
+  const daylight: CSSProperties & { '--sunrise': string; '--sunset': string } = {
+    '--sunrise': `${(sunrise * 100) / 24}%`,
+    '--sunset': `${(sunset * 100) / 24}%`,
+  };
   const action = playing ? 'Pause day' : 'Play day';
   const time = formatTime(minute);
   const targetDay = pending?.day ?? day;
@@ -61,14 +72,16 @@ export default function Playback({
           <span className="text-sm">:{String(second).padStart(2, '0')}</span>
         </time>
         <span className="text-xs whitespace-nowrap text-muted tabular-nums">
-          Day {day} {pending ? '→' : '· Solar'} {pending && <span>{destination}</span>}
+          Day {day} {pending ? '→' : day > 1 ? '· Repeat' : solar ? '· Solar' : '· Local'}{' '}
+          {pending && <span>{destination}</span>}
         </span>
       </div>
       <div className="@container min-w-0 phone:order-last phone:col-span-full">
         <input
           type="range"
           className="timeline -my-1.5 block h-11 w-full cursor-pointer appearance-none"
-          aria-label="Solar time"
+          aria-label={solar ? 'Solar time' : 'Local time'}
+          style={daylight}
           aria-valuetext={`Day ${targetDay}, ${targetTime}`}
           min="0"
           max="1439"
