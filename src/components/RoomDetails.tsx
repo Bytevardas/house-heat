@@ -241,8 +241,9 @@ export default function RoomDetails({
             <span className="block font-normal">Heat uses separate exchange and mixing.</span>
           </summary>
           <p className="pb-2">
-            Steady pressures represent wind at 6 m. Closing seals the house. The calculation omits
-            leakage, buoyancy, AC jets and turbulence. Speeds near sharp corners can be exaggerated.
+            This example is independent of the selected weather. Steady pressures represent wind at
+            6 m. Closing seals the house. The calculation omits leakage, buoyancy, AC jets and
+            turbulence. Speeds near sharp corners can be exaggerated.
           </p>
           <p className="pb-2">
             The lines project 3D streamlines onto each floor or the first 20 cm behind the section.

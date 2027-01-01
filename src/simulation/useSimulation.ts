@@ -2,6 +2,7 @@ import { useLayoutEffect, useReducer, useRef } from 'react';
 import {
   clockAt,
   initialTime,
+  newWeatherDay,
   requestedStep,
   updateTime,
   type TimeAction,
@@ -9,47 +10,77 @@ import {
 } from './timeline.ts';
 import { validateSnapshot, type AirCell, type Snapshot } from './solver.ts';
 import type { Reply, Request } from './worker.ts';
-import { demo, weatherDays } from '../weather.ts';
+import { demo, weatherDays, type WeatherDay } from '../weather.ts';
 
-const day = weatherDays[0] ?? demo;
+// Each new run has its own worker, even when reselecting a previous day.
+interface Run {
+  day: WeatherDay;
+}
 
 interface Session {
+  run: Run;
+  pending: { run: Run; time: Timeline } | null;
+  rejected: WeatherDay | null;
   time: Timeline;
   snapshot: Snapshot | null;
   publishedSeek: number;
-  generation: number;
   status: 'loading' | 'ready' | 'error';
 }
 
 const initial: Session = {
+  run: { day: weatherDays[0] ?? demo },
+  pending: null,
+  rejected: null,
   time: initialTime,
   snapshot: null,
   publishedSeek: 0,
-  generation: 0,
   status: 'loading',
 };
 
 type Action =
   | TimeAction
-  | { type: 'restart' | 'retry' }
-  | { type: 'publish'; generation: number; seek: number; snapshot: Snapshot }
-  | { type: 'failed'; generation: number };
+  | { type: 'restart' | 'retry' | 'dismissRejection' }
+  | { type: 'select'; day: WeatherDay }
+  | { type: 'publish'; run: Run; seek: number; snapshot: Snapshot }
+  | { type: 'failed'; run: Run };
 
 function update(session: Session, action: Action): Session {
-  const { time, generation } = session;
-  if ('generation' in action && (generation !== action.generation || session.status === 'error'))
-    return session;
+  const { time, run, pending } = session;
+  if ('run' in action && action.run === pending?.run) {
+    if (action.type === 'failed') return { ...session, pending: null, rejected: action.run.day };
+    return {
+      ...initial,
+      run: action.run,
+      time: pending.time,
+      status: 'ready',
+      snapshot: action.snapshot,
+    };
+  }
+  if ('run' in action && (run !== action.run || session.status === 'error')) return session;
   switch (action.type) {
+    case 'select': {
+      if (action.day === run.day && session.status === 'ready')
+        return { ...session, pending: null, rejected: null };
+      return {
+        ...session,
+        time: { ...time, previousUs: null },
+        rejected: null,
+        pending: { run: { day: action.day }, time: newWeatherDay(time) },
+      };
+    }
     case 'publish':
       if (time.seek !== action.seek) return session;
       return { ...session, status: 'ready', snapshot: action.snapshot, publishedSeek: action.seek };
     case 'failed':
       return { ...session, status: 'error', time: { ...time, previousUs: null } };
+    case 'dismissRejection':
+      return { ...session, rejected: null };
     case 'retry':
-      return { ...session, generation: generation + 1, status: 'loading' };
+      return { ...session, run: { day: run.day }, rejected: null, status: 'loading' };
     case 'restart':
-      return { ...initial, generation: generation + 1, time: { ...initialTime, elapsedUs: 0 } };
+      return { ...initial, run: { day: run.day }, time: { ...initialTime, elapsedUs: 0 } };
     default:
+      if (pending) return session;
       return { ...session, time: updateTime(time, action) };
   }
 }
@@ -132,40 +163,62 @@ function connect(
 
 export function useSimulation(enabled: boolean) {
   const [session, dispatch] = useReducer(update, initial);
-  const { time, snapshot, generation, status } = session;
-  const failed = status === 'error';
+  const { time, snapshot, run, pending, status } = session;
+  const active = status === 'error' ? null : run;
+  const candidate = pending?.run;
   const { changes, seek } = time;
   const step = requestedStep(time);
   const playing = time.previousUs !== null;
-  const client = useRef<ReturnType<typeof connect> | null>(null);
+  const clients = useRef(new Map<Run, ReturnType<typeof connect>>());
 
   useLayoutEffect(() => {
-    if (!enabled || failed) return;
-    let disposed = false;
-    function fail(reason: string) {
-      if (disposed) return;
-      console.error('Could not simulate Courtyard House', reason);
-      dispatch({ type: 'failed', generation });
-    }
-    try {
-      client.current = connect(
-        day.id,
-        (snapshot, seek) => dispatch({ type: 'publish', generation, snapshot, seek }),
-        fail,
-      );
-    } catch (error) {
-      fail(String(error));
-    }
+    const workers = clients.current;
     return () => {
-      disposed = true;
-      client.current?.dispose();
-      client.current = null;
+      for (const client of workers.values()) client.dispose();
+      workers.clear();
     };
-  }, [enabled, generation, failed]);
+  }, []);
+
+  // Retain the working session until its replacement publishes a complete
+  // report. Failed or superseded selections never take its checkpoint.
+  useLayoutEffect(() => {
+    const workers = clients.current;
+    for (const [key, client] of workers) {
+      if (enabled && (key === active || key === candidate)) continue;
+      client.dispose();
+      workers.delete(key);
+    }
+    if (!enabled) return;
+    for (const key of [active, candidate]) {
+      if (!key || workers.has(key)) continue;
+      const fail = (reason: string) => {
+        console.error('Could not simulate Courtyard House', reason);
+        dispatch({ type: 'failed', run: key });
+      };
+      try {
+        workers.set(
+          key,
+          connect(
+            key.day.id,
+            (snapshot, seek) => dispatch({ type: 'publish', run: key, snapshot, seek }),
+            fail,
+          ),
+        );
+      } catch (error) {
+        fail(String(error));
+      }
+    }
+  }, [enabled, active, candidate]);
 
   useLayoutEffect(() => {
-    client.current?.request({ step, seek, changes });
-  }, [enabled, generation, failed, step, seek, changes]);
+    clients.current.get(run)?.request({ step, seek, changes });
+    if (pending)
+      clients.current.get(pending.run)?.request({
+        step: requestedStep(pending.time),
+        seek: pending.time.seek,
+        changes: pending.time.changes,
+      });
+  }, [enabled, run, pending, step, seek, changes]);
 
   useLayoutEffect(() => {
     if (!playing || !enabled) return;
@@ -193,8 +246,12 @@ export function useSimulation(enabled: boolean) {
     (session.publishedSeek !== seek || (playing ? step - shown > 18 * time.speed : step !== shown));
   const restart = () => dispatch({ type: 'restart' });
   return {
-    status,
-    day,
+    status: pending ? 'loading' : status,
+    day: run.day,
+    loadingDay: candidate?.day,
+    rejected: session.rejected,
+    dismissRejection: () => dispatch({ type: 'dismissRejection' }),
+    selectDay: (day: WeatherDay) => dispatch({ type: 'select', day }),
     conditions: snapshot?.conditions,
     snapshot: status === 'ready' ? snapshot : null,
     open: time.open,
@@ -207,8 +264,8 @@ export function useSimulation(enabled: boolean) {
       pending: seeking ? clockAt(step) : null,
       playing,
       speed: time.speed,
-      disabled: status !== 'ready',
-      solar: day.id === 0,
+      disabled: !!pending || status !== 'ready',
+      solar: run.day.id === 0,
       sunrise: snapshot?.conditions.sunrise ?? 6,
       sunset: snapshot?.conditions.sunset ?? 18,
       onSeek: (minute: number) => dispatch({ type: 'seek', minute }),

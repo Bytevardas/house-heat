@@ -38,6 +38,18 @@ export const initialTime: Timeline = {
   seek: 0,
 };
 
+// Keep the clock and targets, applying both from day-one midnight.
+export function newWeatherDay({ elapsedUs, speed, open, ac }: Timeline): Timeline {
+  return {
+    ...initialTime,
+    elapsedUs: elapsedUs % dayUs,
+    speed,
+    open,
+    ac,
+    changes: [{ atUs: 0, open, ac }],
+  };
+}
+
 export type TimeAction =
   | { type: 'tick' | 'play' | 'pause' | 'open' | 'ac'; nowMs: number }
   | { type: 'speed'; nowMs: number; speed: number }

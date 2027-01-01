@@ -190,23 +190,30 @@
     margin-inline: 14.5rem 5.5rem;
   }
   .house-heading {
-    top: 0.75rem;
+    top: 0.25rem;
+  }
+  .location {
+    margin-top: -0.5rem;
   }
 }
 
 @media (width < 43rem) and (height <= 36rem) {
   .views {
-    inset: 0.25rem calc(3.6% + 4.5rem) auto 0.75rem;
+    inset: 0.25rem calc(3.6% + 4.5rem) auto 16.25rem;
   }
   .views button {
     flex: 1;
     padding: 0;
   }
-  main:has(.views) .house-heading > :first-child {
+  main:has(.views) .house-heading h1 {
     display: none;
   }
   .house-heading {
-    justify-content: flex-end;
+    top: 0.5rem;
+  }
+  .location {
+    margin-top: 0;
+    font-size: 0.75rem;
   }
   main:has(.views) .model {
     margin-inline: 0.5rem 4.25rem;
@@ -697,7 +704,6 @@ canvas:focus-visible[aria-describedby='probe-help']:not([aria-busy='true'])
     text-align: center;
   }
 
-  .wind-example,
   .flow-toggle svg {
     display: none;
   }
@@ -722,4 +728,35 @@ canvas:focus-visible[aria-describedby='probe-help']:not([aria-busy='true'])
 
 .probe-reading:has(.probe-wind:not(:empty)) .inspect-arrow {
   margin-left: auto;
+}
+
+@media (width < 36rem) and (height <= 36rem) {
+  .house-heading {
+    top: 0.25rem;
+  }
+  .views {
+    inset: 3.25rem 3.6% auto;
+  }
+  .temperatures {
+    margin-top: 6.875rem;
+  }
+}
+@media (width < 23rem) {
+  .location {
+    gap: 0.25rem;
+  }
+  .location svg:first-of-type {
+    display: none;
+  }
+}
+
+@media (26rem <= width < 36rem) and (height <= 23rem) {
+  .camera-controls {
+    flex-direction: row;
+    margin-bottom: 0.25rem;
+  }
+  .camera-controls button {
+    width: 2.25rem;
+    height: 2.5rem;
+  }
 }

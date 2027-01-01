@@ -8,7 +8,7 @@ import Playback from './components/Playback.tsx';
 import RoomDetails from './components/RoomDetails.tsx';
 import Temperatures from './components/Temperatures.tsx';
 import { SectionControl, ViewControls } from './components/ViewControls.tsx';
-import { dayLabel } from './weather.ts';
+import WeatherPicker from './components/WeatherPicker.tsx';
 import type { RoomId } from './rooms.ts';
 import { useAirflow } from './simulation/useAirflow.ts';
 import { useSimulation } from './simulation/useSimulation.ts';
@@ -119,21 +119,19 @@ export default function App() {
           <h1 className="text-[clamp(1.625rem,2.4vw,2.375rem)] leading-tight font-semibold tracking-[-0.05em] short:text-xl">
             Courtyard House
           </h1>
-          <p
-            className={`mt-1.5 flex items-center gap-1.5 text-sm phone:text-xs short:mt-0.5 short:text-xs ${lighting.day > 0.8 ? 'opacity-75' : ''}`}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="size-4 fill-none stroke-current"
-              strokeWidth="1.8"
-              aria-hidden="true"
-            >
-              <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z" />
-              <circle cx="12" cy="10" r="2.5" />
-            </svg>
-            {simulation.day.city} · {dayLabel(simulation.day)}
-            {conditions && <span>· {conditions.outdoorC.toFixed(1)} °C</span>}
-          </p>
+          {view && (
+            <WeatherPicker
+              day={simulation.day}
+              conditions={conditions}
+              loading={simulation.loadingDay}
+              rejected={simulation.rejected}
+              onDismiss={simulation.dismissRejection}
+              onSelect={simulation.selectDay}
+              onOpen={() => {
+                if (playback.playing) playback.onPlay();
+              }}
+            />
+          )}
         </div>
         {camera && <Compass bearing={camera.bearing} sun={conditions} />}
       </div>

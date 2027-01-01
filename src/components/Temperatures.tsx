@@ -160,16 +160,13 @@ export default function Temperatures({
           type="button"
           className="flow-toggle flex min-h-11 items-center justify-between gap-2 rounded-xl px-3 text-left font-semibold hover:bg-ink/5 aria-pressed:bg-ink aria-pressed:text-white"
           aria-pressed={airflow.visible}
-          aria-label="Airflow"
+          aria-label={airflow.visible ? 'Airflow · Example wind' : 'Airflow'}
           aria-describedby="wind-state wind-context"
           title="Example wind from ENE at 2 m/s. Heat uses separate mixing. See Rooms for details."
           onClick={airflow.toggle}
         >
           <span>
-            Airflow
-            {airflow.visible && (
-              <span className="wind-example text-xs font-medium"> · Example</span>
-            )}
+            {airflow.visible ? <span className="text-xs">Example wind</span> : 'Airflow'}
             <small
               id="wind-state"
               role="status"
