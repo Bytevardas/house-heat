@@ -189,6 +189,95 @@ pub(super) struct Daylight {
     reflectance: f64,
 }
 
+pub(super) struct OpeningLight {
+    pub gross: Daylight,
+    pub free: Option<Daylight>,
+    pub panes: Option<[Daylight; 2]>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Irradiance {
+    pub free: f64,
+    pub glass: f64,
+    pub frame: f64,
+}
+
+impl Irradiance {
+    pub fn uniform(incident: f64) -> Self {
+        Self {
+            free: incident,
+            glass: incident,
+            frame: incident,
+        }
+    }
+}
+
+impl OpeningLight {
+    pub fn new(
+        design: Design,
+        opening: super::Opening,
+        interval_s: u32,
+        strips: usize,
+        path: Option<SunPath>,
+    ) -> Self {
+        let plane = opening.plane;
+        if design == Design::Courtyard {
+            return Self {
+                gross: Daylight::new(Receiver::new(plane, SHADES), interval_s, strips, path),
+                free: None,
+                panes: None,
+            };
+        }
+        let mut shades = river::obstructions(plane);
+        shades.extend(reveals(plane));
+        let sample = |part| Daylight::new(Receiver::new(part, &shades), interval_s, strips, path);
+        let (free, panes) = river::receivers(opening);
+        Self {
+            gross: sample(plane),
+            free: Some(sample(free)),
+            panes: panes.map(|pair| pair.map(sample)),
+        }
+    }
+
+    /// The free side, glass and residual timber partition the same incident
+    /// power as the gross receiver, including when strip quadrature is coarse.
+    pub fn partition(
+        &self,
+        gross: f64,
+        areas: super::geometry::Areas,
+        second: f64,
+        radiation: Option<Radiation>,
+    ) -> Irradiance {
+        let Some(free) = &self.free else {
+            return Irradiance::uniform(gross);
+        };
+        let free = free.at(second, radiation);
+        let glass = self.panes.as_ref().map_or(0.0, |[moving, fixed]| {
+            let fixed = fixed.at(second, radiation);
+            if areas.overlap_m2 > 0.0 {
+                return fixed;
+            }
+            0.5 * (fixed + moving.at(second, radiation))
+        });
+        let glazing = areas.glass_m2 + areas.overlap_m2;
+        let total = gross * (glazing + areas.frame_m2 + areas.free_m2);
+        let projected = glass * glazing + free * areas.free_m2;
+        if projected > total {
+            let scale = total / projected;
+            return Irradiance {
+                free: free * scale,
+                glass: glass * scale,
+                frame: 0.0,
+            };
+        }
+        Irradiance {
+            free,
+            glass,
+            frame: (total - projected) / areas.frame_m2,
+        }
+    }
+}
+
 impl Daylight {
     fn empty(receiver: Receiver, interval_s: u32, path: Option<SunPath>) -> Self {
         // The demo's sampling interval divides 12 hours, but may not divide 6.
@@ -206,21 +295,6 @@ impl Daylight {
             sky: receiver.sky_fraction(),
             reflectance: receiver.reflectance,
         }
-    }
-
-    pub fn opening(
-        design: Design,
-        plane: Plane,
-        interval_s: u32,
-        strips: usize,
-        path: Option<SunPath>,
-    ) -> Self {
-        if design == Design::Courtyard {
-            return Self::new(Receiver::new(plane, SHADES), interval_s, strips, path);
-        }
-        let mut shades = river::obstructions(plane);
-        shades.extend(reveals(plane));
-        Self::new(Receiver::new(plane, &shades), interval_s, strips, path)
     }
 
     fn new(receiver: Receiver, interval_s: u32, strips: usize, path: Option<SunPath>) -> Self {

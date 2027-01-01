@@ -154,6 +154,7 @@ pub struct Patch {
     opening: Option<usize>,
     solar: Option<Daylight>,
     ground: bool,
+    frame: bool,
     roof: bool,
 }
 
@@ -224,6 +225,7 @@ impl Patch {
             areas: [area; 2],
             opening: None,
             ground,
+            frame: false,
             roof: exposed && face.plane.normal == Normal::Up,
             solar: exposed.then(|| {
                 Daylight::opaque(
@@ -315,6 +317,7 @@ impl Patch {
                 opening: Some(index),
                 ground: false,
                 solar: None,
+                frame: part == "frame",
                 roof: opening.id == ROOFLIGHT_ID && part == "glass",
             });
         }
@@ -324,7 +327,7 @@ impl Patch {
 struct Aperture {
     index: usize,
     zone: usize,
-    daylight: Daylight,
+    daylight: solar::OpeningLight,
 }
 
 #[derive(Clone)]
@@ -333,6 +336,7 @@ struct Inputs {
     zones: Vec<ZoneInput>,
     surfaces: Vec<SurfaceInput>,
     apertures: Vec<f64>,
+    irradiance: Vec<solar::Irradiance>,
 }
 
 impl Inputs {
@@ -399,6 +403,7 @@ impl Inputs {
             zones: vec![zone; survey.zones.len()],
             surfaces: vec![surface; count],
             apertures: vec![0.0; survey.openings.len()],
+            irradiance: vec![solar::Irradiance::default(); survey.openings.len()],
         }
     }
 }
@@ -499,9 +504,9 @@ impl House {
             apertures.push(Aperture {
                 index,
                 zone,
-                daylight: Daylight::opening(
+                daylight: solar::OpeningLight::new(
                     design,
-                    opening.plane,
+                    *opening,
                     options.solar_interval_s,
                     options.shade_strips,
                     path,
@@ -620,19 +625,29 @@ impl House {
         };
         for a in &self.apertures {
             let opening = survey.openings[a.index];
-            let free = if controls.open {
-                opening.open.free_m2
+            let areas = if controls.open {
+                opening.open
             } else {
-                opening.closed.free_m2
+                opening.closed
             };
-            let incident = match (diffuse, opening.id) {
-                (true, ROOFLIGHT_ID) => pulse,
-                (true, _) => 0.0,
-                (false, _) => a.daylight.at(second, radiation),
+            let (gross, irradiance) = if diffuse {
+                let incident = if opening.id == ROOFLIGHT_ID {
+                    pulse
+                } else {
+                    0.0
+                };
+                (incident, solar::Irradiance::uniform(incident))
+            } else {
+                let incident = a.daylight.gross.at(second, radiation);
+                (
+                    incident,
+                    a.daylight.partition(incident, areas, second, radiation),
+                )
             };
-            next.apertures[a.index] = incident;
+            next.apertures[a.index] = gross;
+            next.irradiance[a.index] = irradiance;
             let input = &mut next.zones[a.zone];
-            input.aperture_solar_w += free * incident;
+            input.aperture_solar_w += areas.free_m2 * irradiance.free;
             input.air.air_changes_per_hour += 3600.0
                 * self.options.replacement_m_per_s
                 * exchange_area(self.design, opening, controls.open)
@@ -646,7 +661,8 @@ impl House {
             let incident = if diffuse {
                 if p.roof { pulse } else { 0.0 }
             } else if let Some(j) = p.opening {
-                next.apertures[j]
+                let light = next.irradiance[j];
+                if p.frame { light.frame } else { light.glass }
             } else {
                 p.solar
                     .as_ref()

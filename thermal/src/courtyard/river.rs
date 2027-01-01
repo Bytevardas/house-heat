@@ -119,6 +119,28 @@ pub(super) fn free_span(o: Opening) -> Option<[f64; 2]> {
     }
 }
 
+/// Receivers at the survey depth, with reveals measured to the gross hole.
+/// With both sashes stacked, the fixed pane also represents the overlap.
+pub(super) fn receivers(opening: Opening) -> (Plane, Option<[Plane; 2]>) {
+    let gross = opening.plane;
+    let u = usize::from(matches!(gross.normal, East | West));
+    let region = |[left, right]: [f64; 2], bottom: f64, head: f64| {
+        let mut part = gross;
+        part.min[u] = left;
+        part.max[u] = right;
+        part.min[2] += bottom;
+        part.max[2] -= head;
+        part
+    };
+    let clear = free_span(opening).expect("surveyed exterior aperture");
+    if opening.kind == Hinge {
+        return (region(clear, 0.0, 0.045), None);
+    }
+    let moving = region([clear[0] + 0.045, clear[1]], 0.095, 0.095);
+    let fixed = region([clear[1] + 0.045, gross.max[u] - 0.095], 0.095, 0.095);
+    (region(clear, 0.05, 0.05), Some([moving, fixed]))
+}
+
 #[rustfmt::skip]
 pub const OPENINGS: &[Opening] = &[
     entry("rv-d01", LIVING, South, -5.425, [-0.57, 0.67]),
