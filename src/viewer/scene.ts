@@ -52,16 +52,21 @@ export async function createView(
   initiallyOpen = false,
 ): Promise<View | null> {
   const sectionRange = design.cut;
-  const options: WebGLContextAttributes = { alpha: true, antialias: true, stencil: true };
-  const context = canvas.getContext('webgl2', options) ?? canvas.getContext('webgl', options);
-  if (!context?.getContextAttributes()?.stencil) return null;
-
   const response = await fetch(`/${design.id}.glb`, { signal });
   if (!response.ok) throw new Error(`Model request failed (${response.status})`);
   const house = await readHouse(await response.arrayBuffer(), design);
   if (signal.aborted) {
     house.dispose();
     signal.throwIfAborted();
+  }
+
+  // Failed or superseded downloads must not consume a context and evict
+  // the working canvas before the replacement can be drawn.
+  const options: WebGLContextAttributes = { alpha: true, antialias: true, stencil: true };
+  const context = canvas.getContext('webgl2', options) ?? canvas.getContext('webgl', options);
+  if (!context?.getContextAttributes()?.stencil) {
+    house.dispose();
+    return null;
   }
 
   const renderer = new WebGLRenderer({ canvas, context, ...options });
